@@ -2,8 +2,11 @@ import { NextFunction, Request, Response, Router } from 'express';
 import { requireAuth } from '../middlewares/auth.middleware.js';
 import { requireRole } from '../middlewares/role.middleware.js';
 import { uploadCategoryImage } from '../middlewares/upload.middleware.js';
+import { adminAnalyticsRoutes } from '../modules/analytics/analytics.route.js';
+import { areaAdminRoutes } from '../modules/areas/area.route.js';
 import { categoryAdminRoutes } from '../modules/categories/category.route.js';
 import { operatorAdminRoutes } from '../modules/operators/operator.route.js';
+import { pickupRequestAdminRoutes } from '../modules/pickup-requests/pickup-request.route.js';
 import { ApiError } from '../utils/ApiError.js';
 import { ApiResponse } from '../utils/ApiResponse.js';
 import { uploadImageToImgBB } from '../utils/imgbb.js';
@@ -38,7 +41,10 @@ router.post(
   }
 );
 
+router.use('/analytics', requireAuth, requireRole('admin'), adminAnalyticsRoutes);
+router.use('/areas', requireAuth, requireRole('admin'), areaAdminRoutes);
 router.use('/categories', requireAuth, requireRole('admin'), categoryAdminRoutes);
 router.use('/operators', requireAuth, requireRole('admin'), operatorAdminRoutes);
+router.use('/requests', requireAuth, requireRole('admin'), pickupRequestAdminRoutes);
 
 export default router;

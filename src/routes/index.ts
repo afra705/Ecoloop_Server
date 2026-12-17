@@ -1,6 +1,18 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import { getDB } from '../config/db.js';
+import { requireAuth } from '../middlewares/auth.middleware.js';
+import { requireRole } from '../middlewares/role.middleware.js';
+import { uploadCategoryImage } from '../middlewares/upload.middleware.js';
+import {
+  customerAnalyticsRoutes,
+  operatorAnalyticsRoutes,
+} from '../modules/analytics/analytics.route.js';
+import { areaPublicRoutes } from '../modules/areas/area.route.js';
 import { categoryPublicRoutes } from '../modules/categories/category.route.js';
+import { pickupRequestCustomerRoutes } from '../modules/pickup-requests/pickup-request.route.js';
+import { ApiError } from '../utils/ApiError.js';
+import { ApiResponse } from '../utils/ApiResponse.js';
+import { uploadImageToImgBB } from '../utils/imgbb.js';
 import adminRoutes from './admin.routes.js';
 import authRoutes from './auth.routes.js';
 
@@ -8,7 +20,48 @@ const router = Router();
 
 router.use('/auth', authRoutes);
 router.use('/admin', adminRoutes);
+router.use('/areas', areaPublicRoutes);
 router.use('/categories', categoryPublicRoutes);
+router.post(
+  '/uploads/image',
+  requireAuth,
+  uploadCategoryImage,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      if (!req.file) {
+        throw new ApiError(400, 'Please select an image file to upload.');
+      }
+      const imageUrl = await uploadImageToImgBB(
+        req.file.buffer,
+        req.file.originalname,
+        req.file.mimetype
+      );
+      res
+        .status(201)
+        .json(new ApiResponse(201, { imageUrl }, 'Image uploaded successfully.'));
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+router.use(
+  '/pickup-requests',
+  requireAuth,
+  requireRole('customer'),
+  pickupRequestCustomerRoutes
+);
+router.use(
+  '/operator/analytics',
+  requireAuth,
+  requireRole('operator'),
+  operatorAnalyticsRoutes
+);
+router.use(
+  '/customer/analytics',
+  requireAuth,
+  requireRole('customer'),
+  customerAnalyticsRoutes
+);
 
 router.get('/', (_req: Request, res: Response) => {
   res.status(200).json({

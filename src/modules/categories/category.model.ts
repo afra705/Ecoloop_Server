@@ -10,6 +10,7 @@ export interface CategoryDocument {
   imageUrl: string;
   pricePerKg: number;
   status: CategoryStatus;
+  examples?: string[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -21,6 +22,7 @@ export interface CategoryDTO {
   imageUrl: string;
   pricePerKg: number;
   status: CategoryStatus;
+  examples?: string[];
   usageCount: number;
   isUsed: boolean;
   createdAt: string;
@@ -72,15 +74,29 @@ const toIsoString = (value: unknown): string => {
 export const toCategoryDTO = (
   doc: CategoryDocument & { _id: ObjectId },
   usageCount = 0
-): CategoryDTO => ({
-  id: doc._id.toHexString(),
-  name: doc.name,
-  description: doc.description,
-  imageUrl: doc.imageUrl ?? '',
-  pricePerKg: Number(doc.pricePerKg ?? 0),
-  status: doc.status === 'inactive' ? 'inactive' : 'active',
-  usageCount,
-  isUsed: usageCount > 0,
-  createdAt: toIsoString(doc.createdAt),
-  updatedAt: toIsoString(doc.updatedAt),
-});
+): CategoryDTO => {
+  const legacyDoc = doc as CategoryDocument & {
+    image?: string;
+    acceptedWaste?: string[];
+  };
+  const rawExamples = doc.examples ?? legacyDoc.acceptedWaste;
+  const examples = Array.isArray(rawExamples)
+    ? rawExamples.filter(
+        (item): item is string => typeof item === 'string' && item.trim().length > 0
+      )
+    : undefined;
+
+  return {
+    id: doc._id.toHexString(),
+    name: doc.name,
+    description: doc.description,
+    imageUrl: doc.imageUrl || legacyDoc.image || '',
+    pricePerKg: Number(doc.pricePerKg ?? 0),
+    status: doc.status === 'inactive' ? 'inactive' : 'active',
+    ...(examples && examples.length > 0 ? { examples } : {}),
+    usageCount,
+    isUsed: usageCount > 0,
+    createdAt: toIsoString(doc.createdAt),
+    updatedAt: toIsoString(doc.updatedAt),
+  };
+};
