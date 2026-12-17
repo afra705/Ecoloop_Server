@@ -1,0 +1,31 @@
+import dotenv from 'dotenv';
+
+dotenv.config();
+
+interface EnvConfig {
+  PORT: number;
+  NODE_ENV: string;
+  MONGODB_URI: string;
+  DB_NAME: string;
+  CLIENT_URL: string;
+  BETTER_AUTH_SECRET: string;
+  BETTER_AUTH_URL: string;
+}
+
+const getEnvVar = (key: string, defaultValue?: string): string => {
+  const value = process.env[key] ?? defaultValue;
+  if (value === undefined || value.trim() === '') {
+    throw new Error(`Missing required environment variable: ${key}`);
+  }
+  return value;
+};
+
+export const env: EnvConfig = {
+  PORT: Number(process.env.PORT ?? 5000),
+  NODE_ENV: process.env.NODE_ENV ?? 'development',
+  MONGODB_URI: getEnvVar('MONGODB_URI'),
+  DB_NAME: process.env.DB_NAME ?? 'smart_garbage_management',
+  CLIENT_URL: process.env.CLIENT_URL ?? 'http://localhost:3000',
+  BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET ?? '',
+  BETTER_AUTH_URL: process.env.BETTER_AUTH_URL ?? 'http://localhost:3000',
+};
