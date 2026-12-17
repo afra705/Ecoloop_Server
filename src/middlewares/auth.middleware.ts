@@ -31,8 +31,19 @@ export const requireAuth = async (
       return;
     }
 
+    const sessionUser = session.user as AuthUser & { banned?: boolean | null };
+    if (sessionUser.banned) {
+      next(
+        new ApiError(
+          403,
+          'Your account has been deactivated. Please contact an administrator.'
+        )
+      );
+      return;
+    }
+
     const authenticatedReq = req as AuthenticatedRequest;
-    authenticatedReq.user = session.user as AuthUser;
+    authenticatedReq.user = sessionUser;
     authenticatedReq.sessionId = session.session.id;
     next();
   } catch (error) {

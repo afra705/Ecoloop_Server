@@ -56,6 +56,19 @@ export const toCategorySnapshot = (
   pricePerKg: category.pricePerKg,
 });
 
+const toIsoString = (value: unknown): string => {
+  if (value instanceof Date) {
+    return value.toISOString();
+  }
+  if (typeof value === 'string' || typeof value === 'number') {
+    const parsed = new Date(value);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed.toISOString();
+    }
+  }
+  return new Date().toISOString();
+};
+
 export const toCategoryDTO = (
   doc: CategoryDocument & { _id: ObjectId },
   usageCount = 0
@@ -63,11 +76,11 @@ export const toCategoryDTO = (
   id: doc._id.toHexString(),
   name: doc.name,
   description: doc.description,
-  imageUrl: doc.imageUrl,
-  pricePerKg: doc.pricePerKg,
-  status: doc.status,
+  imageUrl: doc.imageUrl ?? '',
+  pricePerKg: Number(doc.pricePerKg ?? 0),
+  status: doc.status === 'inactive' ? 'inactive' : 'active',
   usageCount,
   isUsed: usageCount > 0,
-  createdAt: doc.createdAt.toISOString(),
-  updatedAt: doc.updatedAt.toISOString(),
+  createdAt: toIsoString(doc.createdAt),
+  updatedAt: toIsoString(doc.updatedAt),
 });
