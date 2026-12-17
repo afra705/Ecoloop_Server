@@ -1,5 +1,7 @@
+import { toNodeHandler } from 'better-auth/node';
 import cors from 'cors';
 import express from 'express';
+import { getAuth, initAuth } from './config/auth.js';
 import { closeDB, connectDB } from './config/db.js';
 import { env } from './config/env.js';
 import { errorHandler } from './middlewares/error.middleware.js';
@@ -14,6 +16,12 @@ app.use(
     credentials: true,
   })
 );
+
+// Mount Better Auth before body parsers (required by Better Auth).
+app.all('/api/auth/*splat', (req, res) => {
+  void toNodeHandler(getAuth())(req, res);
+});
+
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -25,6 +33,7 @@ app.use(errorHandler);
 const startServer = async (): Promise<void> => {
   try {
     await connectDB();
+    initAuth();
 
     const server = app.listen(env.PORT, () => {
       console.log(

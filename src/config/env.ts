@@ -10,6 +10,8 @@ interface EnvConfig {
   CLIENT_URL: string;
   BETTER_AUTH_SECRET: string;
   BETTER_AUTH_URL: string;
+  ADMIN_SETUP_TOKEN: string;
+  IMGBB_API_KEY: string;
 }
 
 const getEnvVar = (key: string, defaultValue?: string): string => {
@@ -26,6 +28,8 @@ export const env: EnvConfig = {
   MONGODB_URI: getEnvVar('MONGODB_URI'),
   DB_NAME: process.env.DB_NAME ?? 'smart_garbage_management',
   CLIENT_URL: process.env.CLIENT_URL ?? 'http://localhost:3000',
-  BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET ?? '',
-  BETTER_AUTH_URL: process.env.BETTER_AUTH_URL ?? 'http://localhost:3000',
+  BETTER_AUTH_SECRET: getEnvVar('BETTER_AUTH_SECRET'),
+  BETTER_AUTH_URL: process.env.BETTER_AUTH_URL ?? 'http://localhost:5000',
+  ADMIN_SETUP_TOKEN: getEnvVar('ADMIN_SETUP_TOKEN'),
+  IMGBB_API_KEY: getEnvVar('IMGBB_API_KEY'),
 };
