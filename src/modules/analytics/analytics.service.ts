@@ -571,7 +571,13 @@ export const getAdminDashboardAnalytics = async () => {
                   {
                     $in: [
                       '$status',
-                      ['assigned', 'scheduled', 'ASSIGNED', 'SCHEDULED'],
+                      [
+                        'assigned',
+                        'scheduled',
+                        'ASSIGNED',
+                        'SCHEDULED',
+                        'APPROVED',
+                      ],
                     ],
                   },
                   1,
@@ -706,16 +712,24 @@ export const getOperatorDashboardAnalytics = async (operatorId: string) => {
             _id: null,
             totalAssigned: { $sum: 1 },
             newAssigned: {
-              $sum: { $cond: [{ $eq: ['$status', 'assigned'] }, 1, 0] },
+              $sum: {
+                $cond: [{ $in: ['$status', ['assigned', 'ASSIGNED', 'APPROVED']] }, 1, 0],
+              },
             },
             scheduledPickups: {
-              $sum: { $cond: [{ $eq: ['$status', 'scheduled'] }, 1, 0] },
+              $sum: {
+                $cond: [{ $in: ['$status', ['scheduled', 'SCHEDULED']] }, 1, 0],
+              },
             },
             collectedRequests: {
-              $sum: { $cond: [{ $eq: ['$status', 'collected'] }, 1, 0] },
+              $sum: {
+                $cond: [{ $in: ['$status', ['collected', 'COLLECTED']] }, 1, 0],
+              },
             },
             completedRequests: {
-              $sum: { $cond: [{ $eq: ['$status', 'completed'] }, 1, 0] },
+              $sum: {
+                $cond: [{ $in: ['$status', ['completed', 'COMPLETED']] }, 1, 0],
+              },
             },
           },
         },
@@ -783,7 +797,13 @@ export const getCustomerDashboardAnalytics = async (customerId: string) => {
                   {
                     $in: [
                       '$status',
-                      ['assigned', 'scheduled', 'ASSIGNED', 'SCHEDULED'],
+                      [
+                        'assigned',
+                        'scheduled',
+                        'ASSIGNED',
+                        'SCHEDULED',
+                        'APPROVED',
+                      ],
                     ],
                   },
                   1,

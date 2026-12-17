@@ -2,7 +2,13 @@ import { NextFunction, Request, Response } from 'express';
 import { AuthenticatedRequest } from '../../middlewares/auth.middleware.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
 import * as pickupRequestService from './pickup-request.service.js';
-import { validateCreatePickupRequest } from './pickup-request.validation.js';
+import {
+  validateAdminRequestQuery,
+  validateAssignOperatorBody,
+  validateCreatePickupRequest,
+  validateOperatorRequestQuery,
+  validateRejectRequestBody,
+} from './pickup-request.validation.js';
 
 export const createPickupRequestHandler = async (
   req: Request,
@@ -87,24 +93,15 @@ export const listAdminPickupRequestsHandler = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    const search =
-      typeof req.query.search === 'string' ? req.query.search : undefined;
-    const status =
-      typeof req.query.status === 'string' ? req.query.status : undefined;
-
-    const requests = await pickupRequestService.listAdminPickupRequests({
-      search,
-      status,
-    });
+    const query = validateAdminRequestQuery(
+      (req.query ?? {}) as Record<string, unknown>
+    );
+    const result = await pickupRequestService.listAdminPickupRequests(query);
 
     res
       .status(200)
       .json(
-        new ApiResponse(
-          200,
-          { requests },
-          'Collection requests retrieved successfully.'
-        )
+        new ApiResponse(200, result, 'Collection requests retrieved successfully.')
       );
   } catch (error) {
     next(error);
@@ -128,6 +125,167 @@ export const getAdminPickupRequestByIdHandler = async (
           200,
           { request },
           'Collection request details retrieved successfully.'
+        )
+      );
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const approveAdminPickupRequestHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { user } = req as AuthenticatedRequest;
+    const operatorId = validateAssignOperatorBody(
+      (req.body ?? {}) as Record<string, unknown>
+    );
+    const request = await pickupRequestService.approveAdminPickupRequest(
+      String(req.params.id),
+      operatorId,
+      user
+    );
+
+    res
+      .status(200)
+      .json(
+        new ApiResponse(
+          200,
+          { request },
+          'Collection request approved and operator assigned.'
+        )
+      );
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const rejectAdminPickupRequestHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { user } = req as AuthenticatedRequest;
+    const reason = validateRejectRequestBody(
+      (req.body ?? {}) as Record<string, unknown>
+    );
+    const request = await pickupRequestService.rejectAdminPickupRequest(
+      String(req.params.id),
+      reason,
+      user
+    );
+
+    res
+      .status(200)
+      .json(
+        new ApiResponse(200, { request }, 'Collection request rejected.')
+      );
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const reassignAdminPickupRequestHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { user } = req as AuthenticatedRequest;
+    const operatorId = validateAssignOperatorBody(
+      (req.body ?? {}) as Record<string, unknown>
+    );
+    const request = await pickupRequestService.reassignAdminPickupRequest(
+      String(req.params.id),
+      operatorId,
+      user
+    );
+
+    res
+      .status(200)
+      .json(
+        new ApiResponse(
+          200,
+          { request },
+          'Operator reassigned successfully.'
+        )
+      );
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const deleteAdminPickupRequestHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const result = await pickupRequestService.deleteAdminPickupRequest(
+      String(req.params.id)
+    );
+
+    res
+      .status(200)
+      .json(
+        new ApiResponse(200, result, 'Collection request deleted successfully.')
+      );
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const listOperatorPickupRequestsHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { user } = req as AuthenticatedRequest;
+    const query = validateOperatorRequestQuery(
+      (req.query ?? {}) as Record<string, unknown>
+    );
+    const result = await pickupRequestService.listOperatorPickupRequests(
+      user.id,
+      query
+    );
+
+    res
+      .status(200)
+      .json(
+        new ApiResponse(
+          200,
+          result,
+          'Assigned collection requests retrieved successfully.'
+        )
+      );
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getOperatorPickupRequestByIdHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { user } = req as AuthenticatedRequest;
+    const request = await pickupRequestService.getOperatorPickupRequestById(
+      user.id,
+      String(req.params.id)
+    );
+
+    res
+      .status(200)
+      .json(
+        new ApiResponse(
+          200,
+          { request },
+          'Assigned collection request details retrieved successfully.'
         )
       );
   } catch (error) {

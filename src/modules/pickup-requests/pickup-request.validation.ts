@@ -1,4 +1,10 @@
 import { ApiError } from '../../utils/ApiError.js';
+import {
+  PAYMENT_STATUSES,
+  PaymentStatus,
+  PICKUP_REQUEST_STATUSES,
+  PickupRequestStatus,
+} from './pickup-request.model.js';
 
 export interface CreatePickupRequestItemInput {
   categoryId: string;
@@ -14,6 +20,28 @@ export interface CreatePickupRequestInput {
   preferredDate: string;
   timeSlot: string;
   instructions?: string;
+}
+
+export const ALLOWED_ADMIN_SORT_FIELDS = [
+  'createdAt',
+  'preferredDate',
+  'totalEstimatedFee',
+  'totalEstimatedWeightKg',
+  'requestNumber',
+  'status',
+  'paymentStatus',
+] as const;
+
+export type AdminRequestSortField = (typeof ALLOWED_ADMIN_SORT_FIELDS)[number];
+
+export interface AdminRequestQueryInput {
+  search?: string;
+  status?: PickupRequestStatus;
+  paymentStatus?: PaymentStatus;
+  page: number;
+  limit: number;
+  sortBy: AdminRequestSortField;
+  sortOrder: 'asc' | 'desc';
 }
 
 export const ALLOWED_TIME_SLOTS = [
@@ -124,4 +152,186 @@ export const validateCreatePickupRequest = (
     timeSlot,
     ...(instructions ? { instructions } : {}),
   };
+};
+
+export const validateAdminRequestQuery = (
+  query: Record<string, unknown>
+): AdminRequestQueryInput => {
+  const search =
+    typeof query.search === 'string' && query.search.trim()
+      ? query.search.trim()
+      : undefined;
+
+  let status: PickupRequestStatus | undefined;
+  if (query.status !== undefined && query.status !== '' && query.status !== 'all') {
+    if (
+      typeof query.status !== 'string' ||
+      !PICKUP_REQUEST_STATUSES.includes(query.status as PickupRequestStatus)
+    ) {
+      throw new ApiError(400, 'Invalid request status filter.');
+    }
+    status = query.status as PickupRequestStatus;
+  }
+
+  let paymentStatus: PaymentStatus | undefined;
+  if (
+    query.paymentStatus !== undefined &&
+    query.paymentStatus !== '' &&
+    query.paymentStatus !== 'all'
+  ) {
+    if (
+      typeof query.paymentStatus !== 'string' ||
+      !PAYMENT_STATUSES.includes(query.paymentStatus as PaymentStatus)
+    ) {
+      throw new ApiError(400, 'Invalid payment status filter.');
+    }
+    paymentStatus = query.paymentStatus as PaymentStatus;
+  }
+
+  const rawPage = query.page !== undefined ? Number(query.page) : 1;
+  if (!Number.isInteger(rawPage) || rawPage < 1) {
+    throw new ApiError(400, 'Page must be a positive integer.');
+  }
+
+  const rawLimit = query.limit !== undefined ? Number(query.limit) : 10;
+  if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 100) {
+    throw new ApiError(400, 'Limit must be an integer between 1 and 100.');
+  }
+
+  let sortBy: AdminRequestSortField = 'createdAt';
+  if (query.sortBy !== undefined && query.sortBy !== '') {
+    if (
+      typeof query.sortBy !== 'string' ||
+      !ALLOWED_ADMIN_SORT_FIELDS.includes(query.sortBy as AdminRequestSortField)
+    ) {
+      throw new ApiError(400, 'Invalid sortBy field.');
+    }
+    sortBy = query.sortBy as AdminRequestSortField;
+  }
+
+  let sortOrder: 'asc' | 'desc' = 'desc';
+  if (query.sortOrder !== undefined && query.sortOrder !== '') {
+    if (query.sortOrder !== 'asc' && query.sortOrder !== 'desc') {
+      throw new ApiError(400, 'sortOrder must be either "asc" or "desc".');
+    }
+    sortOrder = query.sortOrder;
+  }
+
+  return {
+    ...(search ? { search } : {}),
+    ...(status ? { status } : {}),
+    ...(paymentStatus ? { paymentStatus } : {}),
+    page: rawPage,
+    limit: rawLimit,
+    sortBy,
+    sortOrder,
+  };
+};
+
+export const ALLOWED_OPERATOR_SORT_FIELDS = [
+  'preferredDate',
+  'createdAt',
+  'totalEstimatedWeightKg',
+  'requestNumber',
+  'status',
+] as const;
+
+export type OperatorRequestSortField =
+  (typeof ALLOWED_OPERATOR_SORT_FIELDS)[number];
+
+export interface OperatorRequestQueryInput {
+  search?: string;
+  status?: PickupRequestStatus;
+  page: number;
+  limit: number;
+  sortBy: OperatorRequestSortField;
+  sortOrder: 'asc' | 'desc';
+}
+
+export const validateOperatorRequestQuery = (
+  query: Record<string, unknown>
+): OperatorRequestQueryInput => {
+  const search =
+    typeof query.search === 'string' && query.search.trim()
+      ? query.search.trim()
+      : undefined;
+
+  let status: PickupRequestStatus | undefined;
+  if (
+    query.status !== undefined &&
+    query.status !== '' &&
+    query.status !== 'all'
+  ) {
+    if (
+      typeof query.status !== 'string' ||
+      !PICKUP_REQUEST_STATUSES.includes(query.status as PickupRequestStatus)
+    ) {
+      throw new ApiError(400, 'Invalid request status filter.');
+    }
+    status = query.status as PickupRequestStatus;
+  }
+
+  const rawPage = query.page !== undefined ? Number(query.page) : 1;
+  if (!Number.isInteger(rawPage) || rawPage < 1) {
+    throw new ApiError(400, 'Page must be a positive integer.');
+  }
+
+  const rawLimit = query.limit !== undefined ? Number(query.limit) : 10;
+  if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 100) {
+    throw new ApiError(400, 'Limit must be an integer between 1 and 100.');
+  }
+
+  let sortBy: OperatorRequestSortField = 'preferredDate';
+  if (query.sortBy !== undefined && query.sortBy !== '') {
+    if (
+      typeof query.sortBy !== 'string' ||
+      !ALLOWED_OPERATOR_SORT_FIELDS.includes(
+        query.sortBy as OperatorRequestSortField
+      )
+    ) {
+      throw new ApiError(400, 'Invalid sortBy field.');
+    }
+    sortBy = query.sortBy as OperatorRequestSortField;
+  }
+
+  let sortOrder: 'asc' | 'desc' = 'asc';
+  if (query.sortOrder !== undefined && query.sortOrder !== '') {
+    if (query.sortOrder !== 'asc' && query.sortOrder !== 'desc') {
+      throw new ApiError(400, 'sortOrder must be either "asc" or "desc".');
+    }
+    sortOrder = query.sortOrder;
+  }
+
+  return {
+    ...(search ? { search } : {}),
+    ...(status ? { status } : {}),
+    page: rawPage,
+    limit: rawLimit,
+    sortBy,
+    sortOrder,
+  };
+};
+
+export const validateAssignOperatorBody = (
+  body: Record<string, unknown>
+): string => {
+  const operatorId =
+    typeof body.operatorId === 'string' ? body.operatorId.trim() : '';
+  if (!operatorId) {
+    throw new ApiError(400, 'Please select an active operator.');
+  }
+  return operatorId;
+};
+
+export const validateRejectRequestBody = (
+  body: Record<string, unknown>
+): string => {
+  const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+  if (reason.length < 3 || reason.length > 500) {
+    throw new ApiError(
+      400,
+      'Rejection reason is required (3 to 500 characters).'
+    );
+  }
+  return reason;
 };

@@ -2,15 +2,21 @@ import { Collection, ObjectId } from 'mongodb';
 import { getDB } from '../../config/db.js';
 import { AreaSnapshot } from '../areas/area.model.js';
 
-export type PickupRequestStatus =
-  | 'REQUESTED'
-  | 'ASSIGNED'
-  | 'SCHEDULED'
-  | 'COLLECTED'
-  | 'COMPLETED'
-  | 'CANCELLED';
+export const PICKUP_REQUEST_STATUSES = [
+  'REQUESTED',
+  'APPROVED',
+  'REJECTED',
+  'ASSIGNED',
+  'SCHEDULED',
+  'COLLECTED',
+  'COMPLETED',
+  'CANCELLED',
+] as const;
 
-export type PaymentStatus = 'UNPAID' | 'PAID';
+export type PickupRequestStatus = (typeof PICKUP_REQUEST_STATUSES)[number];
+
+export const PAYMENT_STATUSES = ['UNPAID', 'PAID'] as const;
+export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 
 export interface PickupRequestItemSnapshot {
   categoryId: string;
@@ -30,6 +36,29 @@ export interface CustomerSnapshot {
   phone?: string | null;
 }
 
+export interface AssignedOperatorSnapshot {
+  id: string;
+  name: string;
+  email: string;
+  phone?: string | null;
+}
+
+export interface AdminActionSnapshot {
+  id: string;
+  name: string;
+  email: string;
+  at: string;
+}
+
+export interface PickupRequestTimelineEntry {
+  action: string;
+  actorId: string;
+  actorName: string;
+  actorRole: string;
+  note?: string;
+  timestamp: string;
+}
+
 export interface PickupRequestDocument {
   _id?: ObjectId;
   requestNumber: string;
@@ -46,6 +75,11 @@ export interface PickupRequestDocument {
   status: PickupRequestStatus;
   paymentStatus: PaymentStatus;
   operatorId?: string;
+  assignedOperator?: AssignedOperatorSnapshot;
+  approvedBy?: AdminActionSnapshot;
+  rejectedBy?: AdminActionSnapshot;
+  rejectionReason?: string;
+  timeline?: PickupRequestTimelineEntry[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -65,6 +99,12 @@ export interface PickupRequestDTO {
   instructions?: string;
   status: PickupRequestStatus;
   paymentStatus: PaymentStatus;
+  operatorId?: string;
+  assignedOperator?: AssignedOperatorSnapshot;
+  approvedBy?: AdminActionSnapshot;
+  rejectedBy?: AdminActionSnapshot;
+  rejectionReason?: string;
+  timeline: PickupRequestTimelineEntry[];
   createdAt: string;
   updatedAt: string;
 }
@@ -101,6 +141,12 @@ export const toPickupRequestDTO = (
   ...(doc.instructions ? { instructions: doc.instructions } : {}),
   status: doc.status ?? 'REQUESTED',
   paymentStatus: doc.paymentStatus ?? 'UNPAID',
+  ...(doc.operatorId ? { operatorId: doc.operatorId } : {}),
+  ...(doc.assignedOperator ? { assignedOperator: doc.assignedOperator } : {}),
+  ...(doc.approvedBy ? { approvedBy: doc.approvedBy } : {}),
+  ...(doc.rejectedBy ? { rejectedBy: doc.rejectedBy } : {}),
+  ...(doc.rejectionReason ? { rejectionReason: doc.rejectionReason } : {}),
+  timeline: Array.isArray(doc.timeline) ? doc.timeline : [],
   createdAt: toIsoString(doc.createdAt),
   updatedAt: toIsoString(doc.updatedAt),
 });

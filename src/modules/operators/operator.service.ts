@@ -55,11 +55,23 @@ export const getOperatorStats = async (
       requestsCollection.countDocuments(filter),
       requestsCollection.countDocuments({
         ...filter,
-        status: 'completed',
+        status: { $in: ['completed', 'COMPLETED'] },
       }),
       requestsCollection.countDocuments({
         ...filter,
-        status: { $in: ['pending', 'assigned', 'scheduled', 'collected'] },
+        status: {
+          $in: [
+            'pending',
+            'assigned',
+            'scheduled',
+            'collected',
+            'REQUESTED',
+            'APPROVED',
+            'ASSIGNED',
+            'SCHEDULED',
+            'COLLECTED',
+          ],
+        },
       }),
     ]);
 

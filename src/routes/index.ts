@@ -9,7 +9,11 @@ import {
 } from '../modules/analytics/analytics.route.js';
 import { areaPublicRoutes } from '../modules/areas/area.route.js';
 import { categoryPublicRoutes } from '../modules/categories/category.route.js';
-import { pickupRequestCustomerRoutes } from '../modules/pickup-requests/pickup-request.route.js';
+import { notificationRoutes } from '../modules/notifications/notification.route.js';
+import {
+  pickupRequestCustomerRoutes,
+  pickupRequestOperatorRoutes,
+} from '../modules/pickup-requests/pickup-request.route.js';
 import { ApiError } from '../utils/ApiError.js';
 import { ApiResponse } from '../utils/ApiResponse.js';
 import { uploadImageToImgBB } from '../utils/imgbb.js';
@@ -45,10 +49,21 @@ router.post(
   }
 );
 router.use(
+  '/notifications',
+  requireAuth,
+  notificationRoutes
+);
+router.use(
   '/pickup-requests',
   requireAuth,
   requireRole('customer'),
   pickupRequestCustomerRoutes
+);
+router.use(
+  '/operator/requests',
+  requireAuth,
+  requireRole('operator'),
+  pickupRequestOperatorRoutes
 );
 router.use(
   '/operator/analytics',
