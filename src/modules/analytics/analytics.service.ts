@@ -211,22 +211,41 @@ export const getMonthlyCollectionStatsAggregation = async (
         $addFields: {
           parsedDate: { $toDate: '$createdAt' },
           resolvedWeightKg: {
-            $toDouble: {
-              $ifNull: [
-                '$actualWeightKg',
-                {
+            $cond: [
+              {
+                $in: [
+                  '$status',
+                  [
+                    'collected',
+                    'completed',
+                    'COLLECTED',
+                    'AWAITING_PAYMENT',
+                    'PAID',
+                    'RECYCLING',
+                    'COMPLETED',
+                  ],
+                ],
+              },
+              {
+                $toDouble: {
                   $ifNull: [
-                    '$collectedWeightKg',
+                    '$actualWeightKg',
                     {
                       $ifNull: [
-                        '$totalEstimatedWeightKg',
-                        { $ifNull: ['$estimatedWeightKg', 0] },
+                        '$collectedWeightKg',
+                        {
+                          $ifNull: [
+                            '$totalEstimatedWeightKg',
+                            { $ifNull: ['$estimatedWeightKg', 0] },
+                          ],
+                        },
                       ],
                     },
                   ],
                 },
-              ],
-            },
+              },
+              0,
+            ],
           },
         },
       },
@@ -707,29 +726,114 @@ export const getAdminDashboardAnalytics = async () => {
   };
 };
 
+export interface OperatorOverviewRequestItem {
+  id: string;
+  requestNumber: string;
+  customerName: string;
+  location: string;
+  pickupAddress: string;
+  scheduledDate: string;
+  timeSlot: string;
+  status: string;
+  totalWeightKg: number;
+  createdAt: string;
+}
+
+const formatOverviewRequest = (
+  doc: Record<string, unknown>
+): OperatorOverviewRequestItem => {
+  const idRaw = doc._id;
+  const id =
+    idRaw instanceof ObjectId ? idRaw.toHexString() : String(idRaw ?? '');
+  const customer =
+    (doc.customer as Record<string, unknown> | undefined) ?? undefined;
+  const areaSnapshot =
+    (doc.areaSnapshot as Record<string, unknown> | undefined) ?? undefined;
+  const areaName =
+    typeof areaSnapshot?.areaName === 'string' ? areaSnapshot.areaName : '';
+  const city = typeof areaSnapshot?.city === 'string' ? areaSnapshot.city : '';
+  const pickupAddress =
+    typeof doc.pickupAddress === 'string' ? doc.pickupAddress : '';
+  const locationParts = [areaName, city].filter(Boolean);
+  const location =
+    locationParts.length > 0 ? locationParts.join(', ') : pickupAddress;
+
+  const confirmedDate =
+    typeof doc.confirmedDate === 'string' ? doc.confirmedDate : '';
+  const preferredDate =
+    typeof doc.preferredDate === 'string' ? doc.preferredDate : '';
+  const confirmedTimeSlot =
+    typeof doc.confirmedTimeSlot === 'string' ? doc.confirmedTimeSlot : '';
+  const timeSlot = typeof doc.timeSlot === 'string' ? doc.timeSlot : '';
+
+  const actualWeight = Number(doc.actualWeightKg ?? 0);
+  const estimatedWeight = Number(doc.totalEstimatedWeightKg ?? 0);
+  const createdAtRaw = doc.createdAt;
+  const createdAt =
+    createdAtRaw instanceof Date
+      ? createdAtRaw.toISOString()
+      : typeof createdAtRaw === 'string'
+      ? createdAtRaw
+      : new Date().toISOString();
+
+  return {
+    id,
+    requestNumber:
+      typeof doc.requestNumber === 'string' ? doc.requestNumber : id,
+    customerName:
+      typeof customer?.name === 'string' && customer.name.trim()
+        ? customer.name
+        : 'Customer',
+    location: location || 'Not specified',
+    pickupAddress,
+    scheduledDate: confirmedDate || preferredDate,
+    timeSlot: confirmedTimeSlot || timeSlot,
+    status: typeof doc.status === 'string' ? doc.status : 'ASSIGNED',
+    totalWeightKg:
+      actualWeight > 0
+        ? Math.round(actualWeight * 100) / 100
+        : Math.round(estimatedWeight * 100) / 100,
+    createdAt,
+  };
+};
+
 /**
  * Operator Dashboard Overview (scoped strictly to operatorId)
  */
 export const getOperatorDashboardAnalytics = async (operatorId: string) => {
   const requestsCol = getPickupRequestsCol();
+  const operatorFilter = buildOperatorMatch(operatorId);
 
-  const [summaryRows, wasteByCategory, monthlyCollections] = await Promise.all([
+  const [
+    summaryRows,
+    awaitingRecyclingRows,
+    statusDistribution,
+    recentAssignedDocs,
+    upcomingScheduledDocs,
+    recentCompletedDocs,
+    wasteByCategory,
+    monthlyCollections,
+  ] = await Promise.all([
     requestsCol
       .aggregate<{
         totalAssigned: number;
-        newAssigned: number;
+        pendingRequests: number;
         scheduledPickups: number;
         collectedRequests: number;
         completedRequests: number;
       }>([
-        { $match: buildOperatorMatch(operatorId) },
+        { $match: operatorFilter },
         {
           $group: {
             _id: null,
             totalAssigned: { $sum: 1 },
-            newAssigned: {
+            pendingRequests: {
               $sum: {
-                $cond: [{ $in: ['$status', ['assigned', 'ASSIGNED', 'APPROVED']] }, 1, 0],
+                $cond: [
+                  { $in: ['$status', ['assigned', 'ASSIGNED', 'APPROVED']] },
+                  1,
+                  0,
+                ],
               },
             },
             scheduledPickups: {
@@ -740,7 +844,9 @@ export const getOperatorDashboardAnalytics = async (operatorId: string) => {
             collectedRequests: {
               $sum: {
                 $cond: [
-                  { $in: ['$status', ['collected', 'COLLECTED', 'AWAITING_PAYMENT', 'PAID', 'RECYCLING']] },
+                  {
+                    $in: ['$status', ['collected', 'COLLECTED', 'AWAITING_PAYMENT']],
+                  },
                   1,
                   0,
                 ],
@@ -756,24 +862,110 @@ export const getOperatorDashboardAnalytics = async (operatorId: string) => {
         { $project: { _id: 0 } },
       ])
       .toArray(),
+    // Paid requests assigned to this operator that still have pending recycling processing
+    requestsCol
+      .aggregate<{ awaitingRecycling: number }>([
+        {
+          $match: {
+            $and: [
+              operatorFilter,
+              { paymentStatus: 'PAID' },
+              { status: { $in: ['PAID', 'RECYCLING'] } },
+            ],
+          },
+        },
+        {
+          $addFields: {
+            requestIdStr: { $toString: '$_id' },
+            totalCategories: { $size: { $ifNull: ['$items', []] } },
+          },
+        },
+        {
+          $lookup: {
+            from: 'recycling_records',
+            let: { reqId: '$requestIdStr' },
+            pipeline: [
+              {
+                $match: {
+                  $expr: {
+                    $and: [
+                      { $eq: ['$requestId', '$$reqId'] },
+                      { $eq: ['$status', 'PROCESSED'] },
+                    ],
+                  },
+                },
+              },
+            ],
+            as: 'processedRecords',
+          },
+        },
+        {
+          $match: {
+            $expr: {
+              $or: [
+                { $eq: ['$totalCategories', 0] },
+                { $lt: [{ $size: '$processedRecords' }, '$totalCategories'] },
+              ],
+            },
+          },
+        },
+        { $count: 'awaitingRecycling' },
+      ])
+      .toArray(),
+    getRequestStatusDistributionAggregation(operatorId),
+    requestsCol
+      .find(operatorFilter)
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(5)
+      .toArray(),
+    requestsCol
+      .find({
+        $and: [operatorFilter, { status: { $in: ['scheduled', 'SCHEDULED'] } }],
+      })
+      .sort({ confirmedDate: 1, preferredDate: 1, createdAt: 1 })
+      .limit(5)
+      .toArray(),
+    requestsCol
+      .find({
+        $and: [operatorFilter, { status: { $in: ['completed', 'COMPLETED'] } }],
+      })
+      .sort({ completedAt: -1, updatedAt: -1, createdAt: -1 })
+      .limit(5)
+      .toArray(),
     getWasteByCategoryAggregation(operatorId),
     getMonthlyCollectionStatsAggregation(operatorId),
   ]);
 
-  const summary = summaryRows[0] ?? {
+  const baseSummary = summaryRows[0] ?? {
     totalAssigned: 0,
-    newAssigned: 0,
+    pendingRequests: 0,
     scheduledPickups: 0,
     collectedRequests: 0,
     completedRequests: 0,
   };
 
+  const awaitingRecycling = awaitingRecyclingRows[0]?.awaitingRecycling ?? 0;
+
   return {
-    cards: summary,
+    cards: {
+      totalAssigned: baseSummary.totalAssigned,
+      pendingRequests: baseSummary.pendingRequests,
+      newAssigned: baseSummary.pendingRequests,
+      scheduledPickups: baseSummary.scheduledPickups,
+      collectedRequests: baseSummary.collectedRequests,
+      awaitingRecycling,
+      completedRequests: baseSummary.completedRequests,
+    },
     charts: {
       collectionStatistics: monthlyCollections,
       wasteCategoryDistribution: wasteByCategory,
       collectedWasteWeight: monthlyCollections,
+      statusDistribution,
+    },
+    lists: {
+      recentAssigned: recentAssignedDocs.map(formatOverviewRequest),
+      upcomingScheduled: upcomingScheduledDocs.map(formatOverviewRequest),
+      recentCompleted: recentCompletedDocs.map(formatOverviewRequest),
     },
   };
 };
