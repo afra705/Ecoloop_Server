@@ -1,12 +1,17 @@
 import { Collection, ObjectId } from 'mongodb';
-import { getDB } from '../../config/db.js';
 import { UserRole } from '../../config/auth.js';
+import { getDB } from '../../config/db.js';
 
 export type NotificationType =
+  | 'NEW_REQUEST'
   | 'REQUEST_APPROVED'
   | 'REQUEST_ASSIGNED'
   | 'REQUEST_REJECTED'
   | 'REQUEST_REASSIGNED'
+  | 'PICKUP_SCHEDULED'
+  | 'WASTE_COLLECTED'
+  | 'PAYMENT_COMPLETED'
+  | 'RECYCLING_COMPLETED'
   | 'REQUEST_SCHEDULED'
   | 'REQUEST_COLLECTED'
   | 'REQUEST_FINAL_FEE_CONFIRMED'
@@ -20,10 +25,12 @@ export interface NotificationDocument {
   type: NotificationType;
   title: string;
   message: string;
-  relatedRequestId: string;
-  requestNumber: string;
+  relatedRequestId: string | null;
+  requestNumber: string | null;
+  eventKey: string;
   isRead: boolean;
   createdAt: Date;
+  readAt?: Date;
 }
 
 export interface NotificationDTO {
@@ -33,16 +40,27 @@ export interface NotificationDTO {
   type: NotificationType;
   title: string;
   message: string;
-  relatedRequestId: string;
-  requestNumber: string;
+  relatedRequestId: string | null;
+  requestNumber: string | null;
+  eventKey: string;
   isRead: boolean;
   createdAt: string;
+  readAt?: string;
 }
 
 export const NOTIFICATIONS_COLLECTION = 'notifications';
 
 export const getNotificationsCollection = (): Collection<NotificationDocument> => {
   return getDB().collection<NotificationDocument>(NOTIFICATIONS_COLLECTION);
+};
+
+const toIsoString = (value: Date | string | undefined): string => {
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value === 'string') {
+    const parsed = new Date(value);
+    if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
+  }
+  return new Date().toISOString();
 };
 
 export const toNotificationDTO = (
@@ -54,11 +72,10 @@ export const toNotificationDTO = (
   type: doc.type,
   title: doc.title,
   message: doc.message,
-  relatedRequestId: doc.relatedRequestId,
-  requestNumber: doc.requestNumber,
+  relatedRequestId: doc.relatedRequestId ?? null,
+  requestNumber: doc.requestNumber ?? null,
+  eventKey: doc.eventKey ?? '',
   isRead: Boolean(doc.isRead),
-  createdAt:
-    doc.createdAt instanceof Date
-      ? doc.createdAt.toISOString()
-      : new Date().toISOString(),
+  createdAt: toIsoString(doc.createdAt),
+  ...(doc.readAt ? { readAt: toIsoString(doc.readAt) } : {}),
 });

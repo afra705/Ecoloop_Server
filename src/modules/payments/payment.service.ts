@@ -4,7 +4,7 @@ import { env } from '../../config/env.js';
 import { stripe } from '../../config/stripe.js';
 import { AuthUser } from '../../middlewares/auth.middleware.js';
 import { ApiError } from '../../utils/ApiError.js';
-import { createNotification } from '../notifications/notification.service.js';
+import { notifySafely } from '../notifications/notification.service.js';
 import {
   getPickupRequestsCollection,
   PaymentStatus,
@@ -525,14 +525,15 @@ const processVerifiedSuccessfulSession = async (
     { returnDocument: 'after' }
   );
 
-  await createNotification({
+  await notifySafely({
     userId: payment.customerId,
     recipientRole: 'customer',
-    type: 'PAYMENT_SUCCEEDED',
+    type: 'PAYMENT_COMPLETED',
     title: 'Payment Verified',
     message: `Your payment of $${payment.amount.toFixed(2)} ${payment.currency.toUpperCase()} for request ${payment.requestNumber} has been verified.`,
     relatedRequestId: payment.requestId,
     requestNumber: payment.requestNumber,
+    eventKey: `PAYMENT_COMPLETED:${payment.requestId}:${updatedPayment._id.toHexString()}`,
   });
 
   console.info(

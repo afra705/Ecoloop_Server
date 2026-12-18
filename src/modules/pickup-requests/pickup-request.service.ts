@@ -6,8 +6,8 @@ import { ApiError } from '../../utils/ApiError.js';
 import { requireActiveAreaSnapshot } from '../areas/area.service.js';
 import { getCategoriesCollection } from '../categories/category.model.js';
 import {
-  createManyNotifications,
-  createNotification,
+  notifyManySafely,
+  notifySafely,
   type CreateNotificationInput,
 } from '../notifications/notification.service.js';
 import { getUsersCollection } from '../operators/operator.model.js';
@@ -202,6 +202,39 @@ export const createPickupRequest = async (
   };
 
   const result = await requestsCol.insertOne(doc);
+  const createdIdStr = result.insertedId.toHexString();
+
+  try {
+    const adminDocs = await getUsersCollection()
+      .find({ role: 'admin', banned: { $ne: true } })
+      .toArray();
+
+    if (adminDocs.length > 0) {
+      const adminNotifications: CreateNotificationInput[] = adminDocs.map(
+        (adminDoc) => {
+          const adminId =
+            typeof adminDoc._id === 'string'
+              ? adminDoc._id
+              : adminDoc._id.toHexString();
+
+          return {
+            userId: adminId,
+            recipientRole: 'admin',
+            type: 'NEW_REQUEST',
+            title: 'New Collection Request',
+            message: `${customerUser.name} submitted collection request ${doc.requestNumber} in ${areaSnapshot.areaName}.`,
+            relatedRequestId: createdIdStr,
+            requestNumber: doc.requestNumber,
+            eventKey: `NEW_REQUEST:${createdIdStr}:${adminId}`,
+          };
+        }
+      );
+      await notifyManySafely(adminNotifications);
+    }
+  } catch (error) {
+    console.error('[Notifications] Failed to notify admins for NEW_REQUEST:', error);
+  }
+
   return toPickupRequestDTO({ ...doc, _id: result.insertedId });
 };
 
@@ -373,7 +406,7 @@ export const approveAdminPickupRequest = async (
   );
 
   const reqIdStr = objectId.toHexString();
-  await createManyNotifications([
+  await notifyManySafely([
     {
       userId: existing.customerId,
       recipientRole: 'customer',
@@ -382,6 +415,7 @@ export const approveAdminPickupRequest = async (
       message: `Your request ${existing.requestNumber} was approved and assigned to ${operator.name}.`,
       relatedRequestId: reqIdStr,
       requestNumber: existing.requestNumber,
+      eventKey: `REQUEST_APPROVED:${reqIdStr}:${existing.customerId}`,
     },
     {
       userId: operator.id,
@@ -391,6 +425,7 @@ export const approveAdminPickupRequest = async (
       message: `You have been assigned collection request ${existing.requestNumber} in ${existing.areaSnapshot.areaName}.`,
       relatedRequestId: reqIdStr,
       requestNumber: existing.requestNumber,
+      eventKey: `REQUEST_ASSIGNED:${reqIdStr}:${operator.id}`,
     },
   ]);
 
@@ -459,7 +494,7 @@ export const rejectAdminPickupRequest = async (
     }
   );
 
-  await createNotification({
+  await notifySafely({
     userId: existing.customerId,
     recipientRole: 'customer',
     type: 'REQUEST_REJECTED',
@@ -467,6 +502,7 @@ export const rejectAdminPickupRequest = async (
     message: `Your request ${existing.requestNumber} was rejected: ${reason}`,
     relatedRequestId: objectId.toHexString(),
     requestNumber: existing.requestNumber,
+    eventKey: `REQUEST_REJECTED:${objectId.toHexString()}:${existing.customerId}`,
   });
 
   const updated = await requestsCol.findOne({ _id: objectId });
@@ -536,31 +572,16 @@ export const reassignAdminPickupRequest = async (
   );
 
   const reqIdStr = objectId.toHexString();
-  const notificationsToSend: CreateNotificationInput[] = [
-    {
-      userId: newOperator.id,
-      recipientRole: 'operator',
-      type: 'REQUEST_ASSIGNED',
-      title: 'Pickup Request Assigned',
-      message: `You have been assigned collection request ${existing.requestNumber} in ${existing.areaSnapshot.areaName}.`,
-      relatedRequestId: reqIdStr,
-      requestNumber: existing.requestNumber,
-    },
-  ];
-
-  if (previousOperator?.id) {
-    notificationsToSend.push({
-      userId: previousOperator.id,
-      recipientRole: 'operator',
-      type: 'REQUEST_REASSIGNED',
-      title: 'Pickup Request Reassigned',
-      message: `Collection request ${existing.requestNumber} has been reassigned to another operator.`,
-      relatedRequestId: reqIdStr,
-      requestNumber: existing.requestNumber,
-    });
-  }
-
-  await createManyNotifications(notificationsToSend);
+  await notifySafely({
+    userId: newOperator.id,
+    recipientRole: 'operator',
+    type: 'REQUEST_REASSIGNED',
+    title: 'Pickup Request Assigned',
+    message: `You have been assigned collection request ${existing.requestNumber} in ${existing.areaSnapshot.areaName}.`,
+    relatedRequestId: reqIdStr,
+    requestNumber: existing.requestNumber,
+    eventKey: `REQUEST_REASSIGNED:${reqIdStr}:${newOperator.id}:${now.toISOString()}`,
+  });
 
   const updated = await requestsCol.findOne({ _id: objectId });
   if (!updated) {
@@ -797,14 +818,15 @@ export const scheduleOperatorPickupRequest = async (
     }
   );
 
-  await createNotification({
+  await notifySafely({
     userId: existing.customerId,
     recipientRole: 'customer',
-    type: 'REQUEST_SCHEDULED',
+    type: 'PICKUP_SCHEDULED',
     title: 'Pickup Schedule Confirmed',
     message: `Your pickup request ${existing.requestNumber} is scheduled for ${input.confirmedDate} (${input.confirmedTimeSlot}).`,
     relatedRequestId: objectId.toHexString(),
     requestNumber: existing.requestNumber,
+    eventKey: `PICKUP_SCHEDULED:${objectId.toHexString()}:${existing.customerId}`,
   });
 
   const updated = await requestsCol.findOne({ _id: objectId });
@@ -937,14 +959,15 @@ export const recordOperatorWasteCollection = async (
     }
   );
 
-  await createNotification({
+  await notifySafely({
     userId: existing.customerId,
     recipientRole: 'customer',
-    type: 'REQUEST_COLLECTED',
+    type: 'WASTE_COLLECTED',
     title: 'Waste Collected',
     message: `Your waste for request ${existing.requestNumber} (${totalActualWeightKg} kg) has been collected on ${input.collectionDate}.`,
     relatedRequestId: objectId.toHexString(),
     requestNumber: existing.requestNumber,
+    eventKey: `WASTE_COLLECTED:${objectId.toHexString()}:${existing.customerId}`,
   });
 
   const updated = await requestsCol.findOne({ _id: objectId });
@@ -1216,7 +1239,7 @@ export const confirmOperatorFinalFee = async (
     );
   }
 
-  await createNotification({
+  await notifySafely({
     userId: existing.customerId,
     recipientRole: 'customer',
     type: 'REQUEST_FINAL_FEE_CONFIRMED',
@@ -1224,6 +1247,7 @@ export const confirmOperatorFinalFee = async (
     message: `Final collection fee of $${calculated.finalFee.toFixed(2)} USD has been confirmed for request ${existing.requestNumber}.`,
     relatedRequestId: objectId.toHexString(),
     requestNumber: existing.requestNumber,
+    eventKey: `REQUEST_FINAL_FEE_CONFIRMED:${objectId.toHexString()}:${existing.customerId}`,
   });
 
   return toPickupRequestDTO(updatedDoc);

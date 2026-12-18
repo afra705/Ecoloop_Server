@@ -1,7 +1,7 @@
 import { Filter, ObjectId } from 'mongodb';
 import { AuthUser } from '../../middlewares/auth.middleware.js';
 import { ApiError } from '../../utils/ApiError.js';
-import { createNotification } from '../notifications/notification.service.js';
+import { notifySafely } from '../notifications/notification.service.js';
 import { getPaymentsCollection } from '../payments/payment.model.js';
 import {
   getPickupRequestsCollection,
@@ -660,14 +660,15 @@ export const completeOperatorRecyclingRequest = async (
     );
   }
 
-  await createNotification({
+  await notifySafely({
     userId: existing.customerId,
     recipientRole: 'customer',
-    type: 'REQUEST_COMPLETED',
+    type: 'RECYCLING_COMPLETED',
     title: 'Waste Recycling Completed',
     message: `Your collection request ${existing.requestNumber} has completed waste sorting and recycling processing.`,
     relatedRequestId: reqIdStr,
     requestNumber: existing.requestNumber,
+    eventKey: `RECYCLING_COMPLETED:${reqIdStr}:${existing.customerId}`,
   });
 
   return buildRecyclingDetail(completedDoc);

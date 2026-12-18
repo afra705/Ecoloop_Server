@@ -15,49 +15,191 @@ export interface CreateNotificationInput {
   type: NotificationType;
   title: string;
   message: string;
-  relatedRequestId: string;
-  requestNumber: string;
+  relatedRequestId?: string | null;
+  requestNumber?: string | null;
+  eventKey: string;
 }
+
+export interface ListNotificationsQuery {
+  page?: number;
+  limit?: number;
+  unreadOnly?: boolean;
+}
+
+export interface PaginatedNotificationsResult {
+  notifications: NotificationDTO[];
+  unreadCount: number;
+  pagination: {
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  };
+}
+
+let ensureIndexesPromise: Promise<void> | null = null;
+
+export const ensureNotificationIndexes = async (): Promise<void> => {
+  if (!ensureIndexesPromise) {
+    ensureIndexesPromise = (async () => {
+      const col = getNotificationsCollection();
+      await Promise.all([
+        col.createIndex(
+          { userId: 1, createdAt: -1 },
+          { name: 'idx_notifications_user_created' }
+        ),
+        col.createIndex(
+          { userId: 1, isRead: 1, createdAt: -1 },
+          { name: 'idx_notifications_user_read_created' }
+        ),
+        col.createIndex(
+          { eventKey: 1 },
+          {
+            name: 'idx_notifications_event_key_unique',
+            unique: true,
+            partialFilterExpression: { eventKey: { $type: 'string' } },
+          }
+        ),
+      ]);
+    })().catch((error) => {
+      ensureIndexesPromise = null;
+      throw error;
+    });
+  }
+
+  return ensureIndexesPromise;
+};
+
+const isDuplicateKeyError = (error: unknown): boolean => {
+  return Boolean(
+    error &&
+      typeof error === 'object' &&
+      'code' in error &&
+      (error as { code?: number }).code === 11000
+  );
+};
 
 export const createNotification = async (
   input: CreateNotificationInput
-): Promise<NotificationDTO> => {
+): Promise<NotificationDTO | null> => {
+  await ensureNotificationIndexes();
   const col = getNotificationsCollection();
+  const now = new Date();
+
   const doc: NotificationDocument = {
-    ...input,
+    userId: input.userId,
+    recipientRole: input.recipientRole,
+    type: input.type,
+    title: input.title,
+    message: input.message,
+    relatedRequestId: input.relatedRequestId ?? null,
+    requestNumber: input.requestNumber ?? null,
+    eventKey: input.eventKey,
     isRead: false,
-    createdAt: new Date(),
+    createdAt: now,
   };
 
-  const result = await col.insertOne(doc);
-  return toNotificationDTO({ ...doc, _id: result.insertedId });
+  try {
+    const result = await col.findOneAndUpdate(
+      { eventKey: input.eventKey },
+      { $setOnInsert: doc },
+      { upsert: true, returnDocument: 'after' }
+    );
+
+    return result ? toNotificationDTO(result) : null;
+  } catch (error) {
+    if (isDuplicateKeyError(error)) {
+      const existing = await col.findOne({ eventKey: input.eventKey });
+      return existing ? toNotificationDTO(existing) : null;
+    }
+    throw error;
+  }
 };
 
 export const createManyNotifications = async (
   inputs: CreateNotificationInput[]
 ): Promise<void> => {
   if (inputs.length === 0) return;
-  const col = getNotificationsCollection();
-  const now = new Date();
-  const docs: NotificationDocument[] = inputs.map((item) => ({
-    ...item,
-    isRead: false,
-    createdAt: now,
-  }));
-  await col.insertMany(docs);
+
+  for (const input of inputs) {
+    await createNotification(input);
+  }
+};
+
+/**
+ * Non-throwing wrapper used after a business operation succeeds so a
+ * notification write error never rolls back or fails the main workflow.
+ */
+export const notifySafely = async (
+  input: CreateNotificationInput
+): Promise<void> => {
+  try {
+    await createNotification(input);
+  } catch (error) {
+    console.error(
+      `[Notifications] Failed to persist notification (${input.type}, eventKey=${input.eventKey}):`,
+      error
+    );
+  }
+};
+
+export const notifyManySafely = async (
+  inputs: CreateNotificationInput[]
+): Promise<void> => {
+  if (inputs.length === 0) return;
+
+  for (const input of inputs) {
+    await notifySafely(input);
+  }
 };
 
 export const listUserNotifications = async (
-  userId: string
-): Promise<NotificationDTO[]> => {
+  userId: string,
+  query: ListNotificationsQuery = {}
+): Promise<PaginatedNotificationsResult> => {
+  await ensureNotificationIndexes();
   const col = getNotificationsCollection();
-  const docs = await col
-    .find({ userId })
-    .sort({ createdAt: -1 })
-    .limit(30)
-    .toArray();
 
-  return docs.map(toNotificationDTO);
+  const page = Math.max(1, Math.floor(query.page ?? 1));
+  const limit = Math.min(50, Math.max(1, Math.floor(query.limit ?? 10)));
+  const skip = (page - 1) * limit;
+
+  const filter = {
+    userId,
+    ...(query.unreadOnly ? { isRead: false } : {}),
+  };
+
+  const [docs, total, unreadCount] = await Promise.all([
+    col
+      .find(filter)
+      .sort({ createdAt: -1, _id: -1 })
+      .skip(skip)
+      .limit(limit)
+      .toArray(),
+    col.countDocuments(filter),
+    col.countDocuments({ userId, isRead: false }),
+  ]);
+
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+
+  return {
+    notifications: docs.map(toNotificationDTO),
+    unreadCount,
+    pagination: {
+      total,
+      page,
+      limit,
+      totalPages,
+    },
+  };
+};
+
+export const getUnreadNotificationCount = async (
+  userId: string
+): Promise<number> => {
+  await ensureNotificationIndexes();
+  const col = getNotificationsCollection();
+  return col.countDocuments({ userId, isRead: false });
 };
 
 export const markNotificationRead = async (
@@ -68,18 +210,46 @@ export const markNotificationRead = async (
     throw new ApiError(400, 'Invalid notification ID.');
   }
 
+  await ensureNotificationIndexes();
   const col = getNotificationsCollection();
   const objectId = new ObjectId(notificationId);
 
-  const existing = await col.findOne({ _id: objectId });
-  if (!existing) {
+  const updated = await col.findOneAndUpdate(
+    { _id: objectId, userId },
+    {
+      $set: {
+        isRead: true,
+        readAt: new Date(),
+      },
+    },
+    { returnDocument: 'after' }
+  );
+
+  if (!updated) {
     throw new ApiError(404, 'Notification not found.');
   }
 
-  if (existing.userId !== userId) {
-    throw new ApiError(403, 'You do not have permission to update this notification.');
-  }
+  return toNotificationDTO(updated);
+};
 
-  await col.updateOne({ _id: objectId }, { $set: { isRead: true } });
-  return toNotificationDTO({ ...existing, isRead: true });
+export const markAllNotificationsRead = async (
+  userId: string
+): Promise<{ modifiedCount: number; unreadCount: number }> => {
+  await ensureNotificationIndexes();
+  const col = getNotificationsCollection();
+
+  const result = await col.updateMany(
+    { userId, isRead: false },
+    {
+      $set: {
+        isRead: true,
+        readAt: new Date(),
+      },
+    }
+  );
+
+  return {
+    modifiedCount: result.modifiedCount,
+    unreadCount: 0,
+  };
 };
