@@ -1,6 +1,7 @@
 import { Collection, ObjectId } from 'mongodb';
 import { getDB } from '../../config/db.js';
 import { AreaSnapshot } from '../areas/area.model.js';
+import type { RecyclingRecordDTO } from '../recycling/recycling.model.js';
 
 export const PICKUP_REQUEST_STATUSES = [
   'REQUESTED',
@@ -9,13 +10,16 @@ export const PICKUP_REQUEST_STATUSES = [
   'ASSIGNED',
   'SCHEDULED',
   'COLLECTED',
+  'AWAITING_PAYMENT',
+  'PAID',
+  'RECYCLING',
   'COMPLETED',
   'CANCELLED',
 ] as const;
 
 export type PickupRequestStatus = (typeof PICKUP_REQUEST_STATUSES)[number];
 
-export const PAYMENT_STATUSES = ['UNPAID', 'PAID'] as const;
+export const PAYMENT_STATUSES = ['UNPAID', 'PENDING', 'PAID', 'FAILED'] as const;
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 
 export interface PickupRequestItemSnapshot {
@@ -25,8 +29,47 @@ export interface PickupRequestItemSnapshot {
   estimatedWeightKg: number;
   pricePerKg: number;
   estimatedFee: number;
+  actualWeightKg?: number;
+  actualFee?: number;
   description?: string;
   wasteImageUrl?: string;
+}
+
+export interface CollectionRecordSnapshot {
+  collectionDate: string;
+  collectedAt: string;
+  collectedBy: {
+    id: string;
+    name: string;
+    email: string;
+  };
+  totalActualWeightKg: number;
+  totalActualFee: number;
+  proofImageUrl?: string;
+  notes?: string;
+}
+
+export interface FinalFeeBreakdownItem {
+  categoryId: string;
+  categoryName: string;
+  categoryImage?: string;
+  actualWeightKg: number;
+  pricePerKg: number;
+  subtotal: number;
+}
+
+export interface FinalFeeSnapshot {
+  finalFee: number;
+  currency: 'USD';
+  totalActualWeightKg: number;
+  breakdown: FinalFeeBreakdownItem[];
+  calculatedAt: string;
+  confirmedAt: string;
+  confirmedBy: {
+    id: string;
+    name: string;
+    email: string;
+  };
 }
 
 export interface CustomerSnapshot {
@@ -79,6 +122,22 @@ export interface PickupRequestDocument {
   approvedBy?: AdminActionSnapshot;
   rejectedBy?: AdminActionSnapshot;
   rejectionReason?: string;
+  confirmedDate?: string;
+  confirmedTimeSlot?: string;
+  scheduledAt?: string;
+  scheduledBy?: {
+    id: string;
+    name: string;
+    email: string;
+  };
+  actualWeightKg?: number;
+  collection?: CollectionRecordSnapshot;
+  finalFee?: number;
+  feeCurrency?: 'USD';
+  finalFeeCalculatedAt?: string;
+  finalFeeDetails?: FinalFeeSnapshot;
+  paidAt?: string;
+  completedAt?: string;
   timeline?: PickupRequestTimelineEntry[];
   createdAt: Date;
   updatedAt: Date;
@@ -104,6 +163,23 @@ export interface PickupRequestDTO {
   approvedBy?: AdminActionSnapshot;
   rejectedBy?: AdminActionSnapshot;
   rejectionReason?: string;
+  confirmedDate?: string;
+  confirmedTimeSlot?: string;
+  scheduledAt?: string;
+  scheduledBy?: {
+    id: string;
+    name: string;
+    email: string;
+  };
+  actualWeightKg?: number;
+  collection?: CollectionRecordSnapshot;
+  finalFee?: number;
+  feeCurrency?: 'USD';
+  finalFeeCalculatedAt?: string;
+  finalFeeDetails?: FinalFeeSnapshot;
+  paidAt?: string;
+  completedAt?: string;
+  recyclingRecords?: RecyclingRecordDTO[];
   timeline: PickupRequestTimelineEntry[];
   createdAt: string;
   updatedAt: string;
@@ -125,7 +201,8 @@ const toIsoString = (value: unknown): string => {
 };
 
 export const toPickupRequestDTO = (
-  doc: PickupRequestDocument & { _id: ObjectId }
+  doc: PickupRequestDocument & { _id: ObjectId },
+  recyclingRecords?: RecyclingRecordDTO[]
 ): PickupRequestDTO => ({
   id: doc._id.toHexString(),
   requestNumber: doc.requestNumber,
@@ -146,6 +223,21 @@ export const toPickupRequestDTO = (
   ...(doc.approvedBy ? { approvedBy: doc.approvedBy } : {}),
   ...(doc.rejectedBy ? { rejectedBy: doc.rejectedBy } : {}),
   ...(doc.rejectionReason ? { rejectionReason: doc.rejectionReason } : {}),
+  ...(doc.confirmedDate ? { confirmedDate: doc.confirmedDate } : {}),
+  ...(doc.confirmedTimeSlot ? { confirmedTimeSlot: doc.confirmedTimeSlot } : {}),
+  ...(doc.scheduledAt ? { scheduledAt: doc.scheduledAt } : {}),
+  ...(doc.scheduledBy ? { scheduledBy: doc.scheduledBy } : {}),
+  ...(doc.actualWeightKg !== undefined ? { actualWeightKg: doc.actualWeightKg } : {}),
+  ...(doc.collection ? { collection: doc.collection } : {}),
+  ...(doc.finalFee !== undefined ? { finalFee: doc.finalFee } : {}),
+  ...(doc.feeCurrency ? { feeCurrency: doc.feeCurrency } : {}),
+  ...(doc.finalFeeCalculatedAt
+    ? { finalFeeCalculatedAt: doc.finalFeeCalculatedAt }
+    : {}),
+  ...(doc.finalFeeDetails ? { finalFeeDetails: doc.finalFeeDetails } : {}),
+  ...(doc.paidAt ? { paidAt: doc.paidAt } : {}),
+  ...(doc.completedAt ? { completedAt: doc.completedAt } : {}),
+  ...(recyclingRecords ? { recyclingRecords } : {}),
   timeline: Array.isArray(doc.timeline) ? doc.timeline : [],
   createdAt: toIsoString(doc.createdAt),
   updatedAt: toIsoString(doc.updatedAt),

@@ -312,6 +312,137 @@ export const validateOperatorRequestQuery = (
   };
 };
 
+export interface SchedulePickupInput {
+  confirmedDate: string;
+  confirmedTimeSlot: string;
+}
+
+export interface RecordCollectionItemInput {
+  categoryId: string;
+  actualWeightKg: number;
+}
+
+export interface RecordCollectionInput {
+  items: RecordCollectionItemInput[];
+  collectionDate: string;
+  notes?: string;
+  proofImageUrl?: string;
+}
+
+export const validateSchedulePickupBody = (
+  body: Record<string, unknown>
+): SchedulePickupInput => {
+  const confirmedDate =
+    typeof body.confirmedDate === 'string' ? body.confirmedDate.trim() : '';
+  if (!DATE_REGEX.test(confirmedDate)) {
+    throw new ApiError(
+      400,
+      'Confirmed pickup date must be in YYYY-MM-DD format.'
+    );
+  }
+
+  const todayStr = new Date().toISOString().slice(0, 10);
+  if (confirmedDate < todayStr) {
+    throw new ApiError(400, 'Confirmed pickup date cannot be in the past.');
+  }
+
+  const confirmedTimeSlot =
+    typeof body.confirmedTimeSlot === 'string'
+      ? body.confirmedTimeSlot.trim()
+      : '';
+  if (confirmedTimeSlot.length < 3 || confirmedTimeSlot.length > 60) {
+    throw new ApiError(400, 'Please select a valid pickup time slot.');
+  }
+
+  return {
+    confirmedDate,
+    confirmedTimeSlot,
+  };
+};
+
+export const validateRecordCollectionBody = (
+  body: Record<string, unknown>
+): RecordCollectionInput => {
+  let rawItems: unknown = body.items;
+  if (typeof rawItems === 'string') {
+    try {
+      rawItems = JSON.parse(rawItems);
+    } catch {
+      throw new ApiError(400, 'Invalid items format.');
+    }
+  }
+
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    throw new ApiError(
+      400,
+      'Actual collected weight must be provided for each waste category.'
+    );
+  }
+
+  const seenCategoryIds = new Set<string>();
+  const items: RecordCollectionItemInput[] = rawItems.map((entry, idx) => {
+    if (!entry || typeof entry !== 'object') {
+      throw new ApiError(400, `Invalid item entry at position ${idx + 1}.`);
+    }
+
+    const item = entry as Record<string, unknown>;
+    const categoryId =
+      typeof item.categoryId === 'string' ? item.categoryId.trim() : '';
+    if (!categoryId) {
+      throw new ApiError(400, `Category ID is required for item ${idx + 1}.`);
+    }
+
+    if (seenCategoryIds.has(categoryId)) {
+      throw new ApiError(400, 'Duplicate category entries are not allowed.');
+    }
+    seenCategoryIds.add(categoryId);
+
+    const rawWeight = item.actualWeightKg;
+    if (rawWeight === '' || rawWeight === null || rawWeight === undefined) {
+      throw new ApiError(
+        400,
+        'Actual collected weight (kg) is required for every selected category.'
+      );
+    }
+
+    const weight = Number(rawWeight);
+    if (!Number.isFinite(weight) || weight < 0) {
+      throw new ApiError(
+        400,
+        'Actual collected weight must be a valid non-negative number.'
+      );
+    }
+
+    return {
+      categoryId,
+      actualWeightKg: Math.round(weight * 100) / 100,
+    };
+  });
+
+  const collectionDate =
+    typeof body.collectionDate === 'string' ? body.collectionDate.trim() : '';
+  if (!DATE_REGEX.test(collectionDate)) {
+    throw new ApiError(400, 'Collection date must be in YYYY-MM-DD format.');
+  }
+
+  const notes =
+    typeof body.notes === 'string' && body.notes.trim()
+      ? body.notes.trim().slice(0, 500)
+      : undefined;
+
+  const proofImageUrl =
+    typeof body.proofImageUrl === 'string' && body.proofImageUrl.trim()
+      ? body.proofImageUrl.trim()
+      : undefined;
+
+  return {
+    items,
+    collectionDate,
+    ...(notes ? { notes } : {}),
+    ...(proofImageUrl ? { proofImageUrl } : {}),
+  };
+};
+
 export const validateAssignOperatorBody = (
   body: Record<string, unknown>
 ): string => {

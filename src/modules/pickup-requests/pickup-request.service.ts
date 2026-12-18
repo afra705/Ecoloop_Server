@@ -11,9 +11,13 @@ import {
   type CreateNotificationInput,
 } from '../notifications/notification.service.js';
 import { getUsersCollection } from '../operators/operator.model.js';
+import { getRecyclingRecordsForRequest } from '../recycling/recycling.service.js';
 import {
   AssignedOperatorSnapshot,
+  FinalFeeBreakdownItem,
+  FinalFeeSnapshot,
   getPickupRequestsCollection,
+  PaymentStatus,
   PickupRequestDocument,
   PickupRequestDTO,
   PickupRequestItemSnapshot,
@@ -25,12 +29,25 @@ import {
   AdminRequestQueryInput,
   CreatePickupRequestInput,
   OperatorRequestQueryInput,
+  RecordCollectionInput,
+  SchedulePickupInput,
 } from './pickup-request.validation.js';
 
 const COLLECTION_STARTED_STATUSES: PickupRequestStatus[] = [
   'COLLECTED',
+  'AWAITING_PAYMENT',
+  'PAID',
+  'RECYCLING',
   'COMPLETED',
 ];
+
+const roundUsd = (value: number): number => {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+};
+
+const roundWeight = (value: number): number => {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+};
 
 const parseObjectId = (id: string, label = 'ID'): ObjectId => {
   if (!ObjectId.isValid(id)) {
@@ -197,7 +214,7 @@ export const listCustomerPickupRequests = async (
     .sort({ createdAt: -1 })
     .toArray();
 
-  return docs.map(toPickupRequestDTO);
+  return docs.map((doc) => toPickupRequestDTO(doc));
 };
 
 export const getCustomerPickupRequestById = async (
@@ -216,7 +233,12 @@ export const getCustomerPickupRequestById = async (
     throw new ApiError(403, 'You do not have permission to view this request.');
   }
 
-  return toPickupRequestDTO(doc);
+  const recyclingRecords =
+    doc.paymentStatus === 'PAID'
+      ? await getRecyclingRecordsForRequest(doc)
+      : undefined;
+
+  return toPickupRequestDTO(doc, recyclingRecords);
 };
 
 export const listAdminPickupRequests = async (
@@ -265,7 +287,7 @@ export const listAdminPickupRequests = async (
   const totalPages = Math.max(1, Math.ceil(total / filters.limit));
 
   return {
-    requests: docs.map(toPickupRequestDTO),
+    requests: docs.map((doc) => toPickupRequestDTO(doc)),
     pagination: {
       total,
       page: filters.page,
@@ -286,7 +308,12 @@ export const getAdminPickupRequestById = async (
     throw new ApiError(404, 'Pickup request not found.');
   }
 
-  return toPickupRequestDTO(doc);
+  const recyclingRecords =
+    doc.paymentStatus === 'PAID'
+      ? await getRecyclingRecordsForRequest(doc)
+      : undefined;
+
+  return toPickupRequestDTO(doc, recyclingRecords);
 };
 
 export const approveAdminPickupRequest = async (
@@ -657,7 +684,7 @@ export const listOperatorPickupRequests = async (
   const totalPages = Math.max(1, Math.ceil(total / filters.limit));
 
   return {
-    requests: docs.map(toPickupRequestDTO),
+    requests: docs.map((doc) => toPickupRequestDTO(doc)),
     pagination: {
       total,
       page: filters.page,
@@ -689,5 +716,515 @@ export const getOperatorPickupRequestById = async (
     );
   }
 
-  return toPickupRequestDTO(doc);
+  const recyclingRecords =
+    doc.paymentStatus === 'PAID'
+      ? await getRecyclingRecordsForRequest(doc)
+      : undefined;
+
+  return toPickupRequestDTO(doc, recyclingRecords);
+};
+
+const verifyOperatorOwnership = (
+  doc: PickupRequestDocument,
+  operatorId: string
+): void => {
+  const assignedId = doc.operatorId
+    ? String(doc.operatorId)
+    : doc.assignedOperator?.id;
+
+  if (!assignedId || assignedId !== operatorId) {
+    throw new ApiError(
+      403,
+      'You do not have permission to manage this collection request.'
+    );
+  }
+};
+
+export const scheduleOperatorPickupRequest = async (
+  operatorUser: AuthUser,
+  requestId: string,
+  input: SchedulePickupInput
+): Promise<PickupRequestDTO> => {
+  const objectId = parseObjectId(requestId, 'pickup request ID');
+  const requestsCol = getPickupRequestsCollection();
+
+  const existing = await requestsCol.findOne({ _id: objectId });
+  if (!existing) {
+    throw new ApiError(404, 'Pickup request not found.');
+  }
+
+  verifyOperatorOwnership(existing, operatorUser.id);
+
+  if (existing.status === 'SCHEDULED') {
+    throw new ApiError(400, 'This pickup request has already been scheduled.');
+  }
+
+  if (existing.status !== 'APPROVED' && existing.status !== 'ASSIGNED') {
+    throw new ApiError(
+      400,
+      `Cannot schedule a request with status "${existing.status}". Only approved or assigned requests can be scheduled.`
+    );
+  }
+
+  const now = new Date();
+  const timelineEntry: PickupRequestTimelineEntry = {
+    action: 'SCHEDULED',
+    actorId: operatorUser.id,
+    actorName: operatorUser.name,
+    actorRole: 'operator',
+    note: `Pickup confirmed for ${input.confirmedDate} (${input.confirmedTimeSlot}).`,
+    timestamp: now.toISOString(),
+  };
+
+  await requestsCol.updateOne(
+    { _id: objectId },
+    {
+      $set: {
+        status: 'SCHEDULED',
+        confirmedDate: input.confirmedDate,
+        confirmedTimeSlot: input.confirmedTimeSlot,
+        scheduledAt: now.toISOString(),
+        scheduledBy: {
+          id: operatorUser.id,
+          name: operatorUser.name,
+          email: operatorUser.email,
+        },
+        updatedAt: now,
+      },
+      $push: {
+        timeline: timelineEntry,
+      },
+    }
+  );
+
+  await createNotification({
+    userId: existing.customerId,
+    recipientRole: 'customer',
+    type: 'REQUEST_SCHEDULED',
+    title: 'Pickup Schedule Confirmed',
+    message: `Your pickup request ${existing.requestNumber} is scheduled for ${input.confirmedDate} (${input.confirmedTimeSlot}).`,
+    relatedRequestId: objectId.toHexString(),
+    requestNumber: existing.requestNumber,
+  });
+
+  const updated = await requestsCol.findOne({ _id: objectId });
+  if (!updated) {
+    throw new ApiError(404, 'Pickup request not found.');
+  }
+
+  return toPickupRequestDTO(updated);
+};
+
+export const recordOperatorWasteCollection = async (
+  operatorUser: AuthUser,
+  requestId: string,
+  input: RecordCollectionInput,
+  uploadedProofImageUrl?: string
+): Promise<PickupRequestDTO> => {
+  const objectId = parseObjectId(requestId, 'pickup request ID');
+  const requestsCol = getPickupRequestsCollection();
+
+  const existing = await requestsCol.findOne({ _id: objectId });
+  if (!existing) {
+    throw new ApiError(404, 'Pickup request not found.');
+  }
+
+  verifyOperatorOwnership(existing, operatorUser.id);
+
+  if (
+    existing.status === 'COLLECTED' ||
+    existing.status === 'AWAITING_PAYMENT' ||
+    existing.status === 'PAID' ||
+    existing.status === 'RECYCLING' ||
+    existing.status === 'COMPLETED'
+  ) {
+    throw new ApiError(
+      400,
+      'Waste collection has already been recorded for this request.'
+    );
+  }
+
+  if (existing.status !== 'SCHEDULED') {
+    throw new ApiError(
+      400,
+      `Cannot record waste collection when status is "${existing.status}". Please confirm the pickup schedule first.`
+    );
+  }
+
+  const existingItems = existing.items ?? [];
+  const existingCategoryIds = new Set(existingItems.map((i) => i.categoryId));
+  const inputByCategoryId = new Map(
+    input.items.map((item) => [item.categoryId, item.actualWeightKg])
+  );
+
+  for (const inputItem of input.items) {
+    if (!existingCategoryIds.has(inputItem.categoryId)) {
+      throw new ApiError(
+        400,
+        `Category ID "${inputItem.categoryId}" does not belong to this pickup request.`
+      );
+    }
+  }
+
+  for (const existingItem of existingItems) {
+    if (!inputByCategoryId.has(existingItem.categoryId)) {
+      throw new ApiError(
+        400,
+        `Actual collected weight is required for category "${existingItem.categoryName}".`
+      );
+    }
+  }
+
+  let totalActualWeightKg = 0;
+  let totalActualFee = 0;
+
+  const updatedItems: PickupRequestItemSnapshot[] = existingItems.map(
+    (item) => {
+      const actualWeightKg = inputByCategoryId.get(item.categoryId) ?? 0;
+      const actualFee =
+        Math.round(actualWeightKg * Number(item.pricePerKg) * 100) / 100;
+
+      totalActualWeightKg += actualWeightKg;
+      totalActualFee += actualFee;
+
+      return {
+        ...item,
+        actualWeightKg,
+        actualFee,
+      };
+    }
+  );
+
+  totalActualWeightKg = Math.round(totalActualWeightKg * 100) / 100;
+  totalActualFee = Math.round(totalActualFee * 100) / 100;
+
+  const proofImageUrl = uploadedProofImageUrl ?? input.proofImageUrl;
+  const now = new Date();
+  const timelineEntry: PickupRequestTimelineEntry = {
+    action: 'COLLECTED',
+    actorId: operatorUser.id,
+    actorName: operatorUser.name,
+    actorRole: 'operator',
+    note: `Collected ${totalActualWeightKg} kg on ${input.collectionDate}.`,
+    timestamp: now.toISOString(),
+  };
+
+  await requestsCol.updateOne(
+    { _id: objectId },
+    {
+      $set: {
+        status: 'COLLECTED',
+        items: updatedItems,
+        actualWeightKg: totalActualWeightKg,
+        collection: {
+          collectionDate: input.collectionDate,
+          collectedAt: now.toISOString(),
+          collectedBy: {
+            id: operatorUser.id,
+            name: operatorUser.name,
+            email: operatorUser.email,
+          },
+          totalActualWeightKg,
+          totalActualFee,
+          ...(proofImageUrl ? { proofImageUrl } : {}),
+          ...(input.notes ? { notes: input.notes } : {}),
+        },
+        updatedAt: now,
+      },
+      $push: {
+        timeline: timelineEntry,
+      },
+    }
+  );
+
+  await createNotification({
+    userId: existing.customerId,
+    recipientRole: 'customer',
+    type: 'REQUEST_COLLECTED',
+    title: 'Waste Collected',
+    message: `Your waste for request ${existing.requestNumber} (${totalActualWeightKg} kg) has been collected on ${input.collectionDate}.`,
+    relatedRequestId: objectId.toHexString(),
+    requestNumber: existing.requestNumber,
+  });
+
+  const updated = await requestsCol.findOne({ _id: objectId });
+  if (!updated) {
+    throw new ApiError(404, 'Pickup request not found.');
+  }
+
+  return toPickupRequestDTO(updated);
+};
+
+export interface CalculatedFinalFeePreview {
+  requestId: string;
+  requestNumber: string;
+  status: PickupRequestStatus;
+  paymentStatus: PaymentStatus;
+  currency: 'USD';
+  totalActualWeightKg: number;
+  finalFee: number;
+  breakdown: FinalFeeBreakdownItem[];
+  calculatedAt: string;
+  isConfirmed: boolean;
+  confirmedAt?: string;
+  confirmedBy?: {
+    id: string;
+    name: string;
+    email: string;
+  };
+}
+
+const calculateFinalFeeFromRequest = (
+  doc: PickupRequestDocument
+): {
+  breakdown: FinalFeeBreakdownItem[];
+  totalActualWeightKg: number;
+  finalFee: number;
+} => {
+  if (!Array.isArray(doc.items) || doc.items.length === 0) {
+    throw new ApiError(
+      400,
+      'Cannot calculate final fee because the pickup request has no category items.'
+    );
+  }
+
+  let totalActualWeightKg = 0;
+  let finalFee = 0;
+
+  const breakdown: FinalFeeBreakdownItem[] = doc.items.map((item) => {
+    const rawWeight = item.actualWeightKg;
+    if (
+      rawWeight === undefined ||
+      rawWeight === null ||
+      typeof rawWeight !== 'number' ||
+      !Number.isFinite(rawWeight) ||
+      rawWeight < 0
+    ) {
+      throw new ApiError(
+        400,
+        `Actual collected weight is missing or invalid for category "${item.categoryName}".`
+      );
+    }
+
+    const rawPrice = item.pricePerKg;
+    if (
+      rawPrice === undefined ||
+      rawPrice === null ||
+      typeof rawPrice !== 'number' ||
+      !Number.isFinite(rawPrice) ||
+      rawPrice < 0
+    ) {
+      throw new ApiError(
+        400,
+        `Saved unit price is missing or invalid for category "${item.categoryName}".`
+      );
+    }
+
+    const actualWeightKg = roundWeight(rawWeight);
+    const pricePerKg = roundUsd(rawPrice);
+    const subtotal = roundUsd(actualWeightKg * pricePerKg);
+
+    totalActualWeightKg += actualWeightKg;
+    finalFee = roundUsd(finalFee + subtotal);
+
+    return {
+      categoryId: item.categoryId,
+      categoryName: item.categoryName,
+      ...(item.categoryImage ? { categoryImage: item.categoryImage } : {}),
+      actualWeightKg,
+      pricePerKg,
+      subtotal,
+    };
+  });
+
+  return {
+    breakdown,
+    totalActualWeightKg: roundWeight(totalActualWeightKg),
+    finalFee: roundUsd(finalFee),
+  };
+};
+
+export const getOperatorFinalFeeBreakdown = async (
+  operatorId: string,
+  requestId: string
+): Promise<CalculatedFinalFeePreview> => {
+  const objectId = parseObjectId(requestId, 'pickup request ID');
+  const requestsCol = getPickupRequestsCollection();
+
+  const existing = await requestsCol.findOne({ _id: objectId });
+  if (!existing) {
+    throw new ApiError(404, 'Pickup request not found.');
+  }
+
+  verifyOperatorOwnership(existing, operatorId);
+
+  if (existing.finalFeeDetails) {
+    return {
+      requestId: objectId.toHexString(),
+      requestNumber: existing.requestNumber,
+      status: existing.status,
+      paymentStatus: existing.paymentStatus,
+      currency: 'USD',
+      totalActualWeightKg: existing.finalFeeDetails.totalActualWeightKg,
+      finalFee: existing.finalFeeDetails.finalFee,
+      breakdown: existing.finalFeeDetails.breakdown,
+      calculatedAt: existing.finalFeeDetails.calculatedAt,
+      isConfirmed: true,
+      confirmedAt: existing.finalFeeDetails.confirmedAt,
+      confirmedBy: existing.finalFeeDetails.confirmedBy,
+    };
+  }
+
+  if (existing.status !== 'COLLECTED') {
+    throw new ApiError(
+      400,
+      `Final fee can only be calculated after waste collection is recorded. Current status is "${existing.status}".`
+    );
+  }
+
+  if (!existing.collection) {
+    throw new ApiError(
+      400,
+      'Collection record is incomplete. Please record actual collected waste weights first.'
+    );
+  }
+
+  const calculated = calculateFinalFeeFromRequest(existing);
+
+  return {
+    requestId: objectId.toHexString(),
+    requestNumber: existing.requestNumber,
+    status: existing.status,
+    paymentStatus: existing.paymentStatus,
+    currency: 'USD',
+    totalActualWeightKg: calculated.totalActualWeightKg,
+    finalFee: calculated.finalFee,
+    breakdown: calculated.breakdown,
+    calculatedAt: new Date().toISOString(),
+    isConfirmed: false,
+  };
+};
+
+export const confirmOperatorFinalFee = async (
+  operatorUser: AuthUser,
+  requestId: string
+): Promise<PickupRequestDTO> => {
+  const objectId = parseObjectId(requestId, 'pickup request ID');
+  const requestsCol = getPickupRequestsCollection();
+
+  const existing = await requestsCol.findOne({ _id: objectId });
+  if (!existing) {
+    throw new ApiError(404, 'Pickup request not found.');
+  }
+
+  verifyOperatorOwnership(existing, operatorUser.id);
+
+  if (
+    existing.status === 'AWAITING_PAYMENT' ||
+    existing.status === 'COMPLETED' ||
+    existing.finalFeeDetails
+  ) {
+    throw new ApiError(
+      400,
+      'Final collection fee has already been confirmed for this request.'
+    );
+  }
+
+  if (existing.status !== 'COLLECTED') {
+    throw new ApiError(
+      400,
+      `Cannot confirm final fee when request status is "${existing.status}". Waste collection must be recorded first.`
+    );
+  }
+
+  if (!existing.collection) {
+    throw new ApiError(
+      400,
+      'Cannot confirm final fee because actual collection data is incomplete.'
+    );
+  }
+
+  const calculated = calculateFinalFeeFromRequest(existing);
+  const subtotalByCategoryId = new Map(
+    calculated.breakdown.map((entry) => [entry.categoryId, entry.subtotal])
+  );
+
+  // Preserve original estimatedWeightKg, pricePerKg, and estimatedFee snapshots
+  const updatedItems: PickupRequestItemSnapshot[] = existing.items.map(
+    (item) => ({
+      ...item,
+      actualFee: subtotalByCategoryId.get(item.categoryId) ?? 0,
+    })
+  );
+
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const finalFeeDetails: FinalFeeSnapshot = {
+    finalFee: calculated.finalFee,
+    currency: 'USD',
+    totalActualWeightKg: calculated.totalActualWeightKg,
+    breakdown: calculated.breakdown,
+    calculatedAt: nowIso,
+    confirmedAt: nowIso,
+    confirmedBy: {
+      id: operatorUser.id,
+      name: operatorUser.name,
+      email: operatorUser.email,
+    },
+  };
+
+  const timelineEntry: PickupRequestTimelineEntry = {
+    action: 'AWAITING_PAYMENT',
+    actorId: operatorUser.id,
+    actorName: operatorUser.name,
+    actorRole: 'operator',
+    note: `Final collection fee confirmed at $${calculated.finalFee.toFixed(2)} USD (${calculated.totalActualWeightKg} kg).`,
+    timestamp: nowIso,
+  };
+
+  // Conditional atomic update prevents concurrent or duplicate confirmation
+  const updatedDoc = await requestsCol.findOneAndUpdate(
+    {
+      _id: objectId,
+      status: 'COLLECTED',
+      finalFeeDetails: { $exists: false },
+    },
+    {
+      $set: {
+        status: 'AWAITING_PAYMENT',
+        items: updatedItems,
+        actualWeightKg: calculated.totalActualWeightKg,
+        'collection.totalActualWeightKg': calculated.totalActualWeightKg,
+        'collection.totalActualFee': calculated.finalFee,
+        finalFee: calculated.finalFee,
+        feeCurrency: 'USD',
+        finalFeeCalculatedAt: nowIso,
+        finalFeeDetails,
+        updatedAt: now,
+      },
+      $push: {
+        timeline: timelineEntry,
+      },
+    },
+    { returnDocument: 'after' }
+  );
+
+  if (!updatedDoc) {
+    throw new ApiError(
+      409,
+      'Final collection fee has already been confirmed for this request.'
+    );
+  }
+
+  await createNotification({
+    userId: existing.customerId,
+    recipientRole: 'customer',
+    type: 'REQUEST_FINAL_FEE_CONFIRMED',
+    title: 'Final Collection Fee Ready',
+    message: `Final collection fee of $${calculated.finalFee.toFixed(2)} USD has been confirmed for request ${existing.requestNumber}.`,
+    relatedRequestId: objectId.toHexString(),
+    requestNumber: existing.requestNumber,
+  });
+
+  return toPickupRequestDTO(updatedDoc);
 };

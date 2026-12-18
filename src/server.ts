@@ -6,6 +6,7 @@ import { closeDB, connectDB } from './config/db.js';
 import { env } from './config/env.js';
 import { errorHandler } from './middlewares/error.middleware.js';
 import { notFoundHandler } from './middlewares/not-found.middleware.js';
+import { stripeWebhookHandler } from './modules/payments/payment.controller.js';
 import apiRoutes from './routes/index.js';
 
 const app = express();
@@ -21,6 +22,13 @@ app.use(
 app.all('/api/auth/*splat', (req, res) => {
   void toNodeHandler(getAuth())(req, res);
 });
+
+// Stripe webhook requires the raw unparsed request Buffer to verify Stripe-Signature.
+app.post(
+  '/api/v1/payments/webhook',
+  express.raw({ type: 'application/json' }),
+  stripeWebhookHandler
+);
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));

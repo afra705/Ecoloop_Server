@@ -1,16 +1,21 @@
 import { Router } from 'express';
+import { uploadCategoryImage } from '../../middlewares/upload.middleware.js';
 import {
   approveAdminPickupRequestHandler,
+  confirmOperatorFinalFeeHandler,
   createPickupRequestHandler,
   deleteAdminPickupRequestHandler,
   getAdminPickupRequestByIdHandler,
   getCustomerPickupRequestByIdHandler,
+  getOperatorFinalFeeHandler,
   getOperatorPickupRequestByIdHandler,
   listAdminPickupRequestsHandler,
   listCustomerPickupRequestsHandler,
   listOperatorPickupRequestsHandler,
   reassignAdminPickupRequestHandler,
+  recordOperatorWasteCollectionHandler,
   rejectAdminPickupRequestHandler,
+  scheduleOperatorPickupRequestHandler,
 } from './pickup-request.controller.js';
 
 /**
@@ -41,3 +46,20 @@ pickupRequestAdminRoutes.delete('/:id', deleteAdminPickupRequestHandler);
 export const pickupRequestOperatorRoutes = Router();
 pickupRequestOperatorRoutes.get('/', listOperatorPickupRequestsHandler);
 pickupRequestOperatorRoutes.get('/:id', getOperatorPickupRequestByIdHandler);
+pickupRequestOperatorRoutes.patch(
+  '/:id/schedule',
+  scheduleOperatorPickupRequestHandler
+);
+pickupRequestOperatorRoutes.post(
+  '/:id/collect',
+  uploadCategoryImage,
+  recordOperatorWasteCollectionHandler
+);
+pickupRequestOperatorRoutes.get(
+  '/:id/final-fee',
+  getOperatorFinalFeeHandler
+);
+pickupRequestOperatorRoutes.post(
+  '/:id/confirm-final-fee',
+  confirmOperatorFinalFeeHandler
+);

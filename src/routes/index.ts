@@ -9,11 +9,14 @@ import {
 } from '../modules/analytics/analytics.route.js';
 import { areaPublicRoutes } from '../modules/areas/area.route.js';
 import { categoryPublicRoutes } from '../modules/categories/category.route.js';
+import { recyclingCenterActiveRoutes } from '../modules/recycling-centers/recycling-center.route.js';
 import { notificationRoutes } from '../modules/notifications/notification.route.js';
+import { paymentCustomerRoutes } from '../modules/payments/payment.route.js';
 import {
   pickupRequestCustomerRoutes,
   pickupRequestOperatorRoutes,
 } from '../modules/pickup-requests/pickup-request.route.js';
+import { recyclingOperatorRoutes } from '../modules/recycling/recycling.route.js';
 import { ApiError } from '../utils/ApiError.js';
 import { ApiResponse } from '../utils/ApiResponse.js';
 import { uploadImageToImgBB } from '../utils/imgbb.js';
@@ -26,6 +29,7 @@ router.use('/auth', authRoutes);
 router.use('/admin', adminRoutes);
 router.use('/areas', areaPublicRoutes);
 router.use('/categories', categoryPublicRoutes);
+router.use('/recycling-centers', requireAuth, recyclingCenterActiveRoutes);
 router.post(
   '/uploads/image',
   requireAuth,
@@ -66,6 +70,12 @@ router.use(
   pickupRequestOperatorRoutes
 );
 router.use(
+  '/operator/recycling',
+  requireAuth,
+  requireRole('operator'),
+  recyclingOperatorRoutes
+);
+router.use(
   '/operator/analytics',
   requireAuth,
   requireRole('operator'),
@@ -76,6 +86,12 @@ router.use(
   requireAuth,
   requireRole('customer'),
   customerAnalyticsRoutes
+);
+router.use(
+  '/payments',
+  requireAuth,
+  requireRole('customer'),
+  paymentCustomerRoutes
 );
 
 router.get('/', (_req: Request, res: Response) => {

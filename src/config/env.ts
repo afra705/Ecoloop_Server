@@ -12,6 +12,10 @@ interface EnvConfig {
   BETTER_AUTH_URL: string;
   ADMIN_SETUP_TOKEN: string;
   IMGBB_API_KEY: string;
+  STRIPE_SECRET_KEY: string;
+  STRIPE_PUBLISHABLE_KEY: string;
+  STRIPE_WEBHOOK_SECRET: string;
+  STRIPE_CURRENCY: string;
 }
 
 const getEnvVar = (key: string, defaultValue?: string): string => {
@@ -32,4 +36,8 @@ export const env: EnvConfig = {
   BETTER_AUTH_URL: process.env.BETTER_AUTH_URL ?? 'http://localhost:5000',
   ADMIN_SETUP_TOKEN: getEnvVar('ADMIN_SETUP_TOKEN'),
   IMGBB_API_KEY: getEnvVar('IMGBB_API_KEY'),
+  STRIPE_SECRET_KEY: getEnvVar('STRIPE_SECRET_KEY'),
+  STRIPE_PUBLISHABLE_KEY: process.env.STRIPE_PUBLISHABLE_KEY ?? '',
+  STRIPE_WEBHOOK_SECRET: getEnvVar('STRIPE_WEBHOOK_SECRET'),
+  STRIPE_CURRENCY: (process.env.STRIPE_CURRENCY ?? 'usd').trim().toLowerCase(),
 };

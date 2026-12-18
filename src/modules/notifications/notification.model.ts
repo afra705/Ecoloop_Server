@@ -6,7 +6,12 @@ export type NotificationType =
   | 'REQUEST_APPROVED'
   | 'REQUEST_ASSIGNED'
   | 'REQUEST_REJECTED'
-  | 'REQUEST_REASSIGNED';
+  | 'REQUEST_REASSIGNED'
+  | 'REQUEST_SCHEDULED'
+  | 'REQUEST_COLLECTED'
+  | 'REQUEST_FINAL_FEE_CONFIRMED'
+  | 'REQUEST_COMPLETED'
+  | 'PAYMENT_SUCCEEDED';
 
 export interface NotificationDocument {
   _id?: ObjectId;

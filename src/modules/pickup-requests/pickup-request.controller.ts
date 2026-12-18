@@ -1,13 +1,16 @@
 import { NextFunction, Request, Response } from 'express';
 import { AuthenticatedRequest } from '../../middlewares/auth.middleware.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
+import { uploadImageToImgBB } from '../../utils/imgbb.js';
 import * as pickupRequestService from './pickup-request.service.js';
 import {
   validateAdminRequestQuery,
   validateAssignOperatorBody,
   validateCreatePickupRequest,
   validateOperatorRequestQuery,
+  validateRecordCollectionBody,
   validateRejectRequestBody,
+  validateSchedulePickupBody,
 } from './pickup-request.validation.js';
 
 export const createPickupRequestHandler = async (
@@ -286,6 +289,125 @@ export const getOperatorPickupRequestByIdHandler = async (
           200,
           { request },
           'Assigned collection request details retrieved successfully.'
+        )
+      );
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const scheduleOperatorPickupRequestHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { user } = req as AuthenticatedRequest;
+    const input = validateSchedulePickupBody(
+      (req.body ?? {}) as Record<string, unknown>
+    );
+    const request = await pickupRequestService.scheduleOperatorPickupRequest(
+      user,
+      String(req.params.id),
+      input
+    );
+
+    res
+      .status(200)
+      .json(
+        new ApiResponse(200, { request }, 'Pickup schedule confirmed.')
+      );
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const recordOperatorWasteCollectionHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { user } = req as AuthenticatedRequest;
+    const input = validateRecordCollectionBody(
+      (req.body ?? {}) as Record<string, unknown>
+    );
+
+    let uploadedProofImageUrl: string | undefined;
+    if (req.file) {
+      uploadedProofImageUrl = await uploadImageToImgBB(
+        req.file.buffer,
+        req.file.originalname,
+        req.file.mimetype
+      );
+    }
+
+    const request = await pickupRequestService.recordOperatorWasteCollection(
+      user,
+      String(req.params.id),
+      input,
+      uploadedProofImageUrl
+    );
+
+    res
+      .status(200)
+      .json(
+        new ApiResponse(
+          200,
+          { request },
+          'Waste collection recorded successfully.'
+        )
+      );
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getOperatorFinalFeeHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { user } = req as AuthenticatedRequest;
+    const summary = await pickupRequestService.getOperatorFinalFeeBreakdown(
+      user.id,
+      String(req.params.id)
+    );
+
+    res
+      .status(200)
+      .json(
+        new ApiResponse(
+          200,
+          { finalFeeSummary: summary },
+          'Final collection fee breakdown calculated successfully.'
+        )
+      );
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const confirmOperatorFinalFeeHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { user } = req as AuthenticatedRequest;
+    const request = await pickupRequestService.confirmOperatorFinalFee(
+      user,
+      String(req.params.id)
+    );
+
+    res
+      .status(200)
+      .json(
+        new ApiResponse(
+          200,
+          { request },
+          'Final collection fee confirmed. Request is now awaiting payment.'
         )
       );
   } catch (error) {

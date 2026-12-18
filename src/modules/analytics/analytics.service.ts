@@ -50,7 +50,17 @@ export const getWasteByCategoryAggregation = async (
     .aggregate<WasteByCategoryItem>([
       {
         $match: {
-          status: { $in: ['collected', 'completed', 'COLLECTED', 'COMPLETED'] },
+          status: {
+            $in: [
+              'collected',
+              'completed',
+              'COLLECTED',
+              'AWAITING_PAYMENT',
+              'PAID',
+              'RECYCLING',
+              'COMPLETED',
+            ],
+          },
           ...buildOperatorMatch(operatorId),
         },
       },
@@ -279,7 +289,8 @@ export const getMonthlyRevenueAggregation = async (): Promise<
     .aggregate<MonthlyRevenueItem>([
       {
         $match: {
-          status: { $in: ['paid', 'completed', 'succeeded'] },
+          status: { $in: ['PAID', 'paid', 'completed', 'succeeded'] },
+          verified: { $ne: false },
         },
       },
       {
@@ -596,7 +607,7 @@ export const getAdminDashboardAnalytics = async () => {
                   {
                     $in: [
                       '$status',
-                      ['collected', 'completed', 'COLLECTED', 'COMPLETED'],
+                      ['collected', 'completed', 'COLLECTED', 'AWAITING_PAYMENT', 'PAID', 'RECYCLING', 'COMPLETED'],
                     ],
                   },
                   {
@@ -637,7 +648,12 @@ export const getAdminDashboardAnalytics = async () => {
       .toArray(),
     paymentsCol
       .aggregate<{ totalRevenue: number }>([
-        { $match: { status: { $in: ['paid', 'completed', 'succeeded'] } } },
+        {
+          $match: {
+            status: { $in: ['PAID', 'paid', 'completed', 'succeeded'] },
+            verified: { $ne: false },
+          },
+        },
         {
           $group: {
             _id: null,
@@ -723,7 +739,11 @@ export const getOperatorDashboardAnalytics = async (operatorId: string) => {
             },
             collectedRequests: {
               $sum: {
-                $cond: [{ $in: ['$status', ['collected', 'COLLECTED']] }, 1, 0],
+                $cond: [
+                  { $in: ['$status', ['collected', 'COLLECTED', 'AWAITING_PAYMENT', 'PAID', 'RECYCLING']] },
+                  1,
+                  0,
+                ],
               },
             },
             completedRequests: {
@@ -822,7 +842,7 @@ export const getCustomerDashboardAnalytics = async (customerId: string) => {
                   {
                     $in: [
                       '$status',
-                      ['collected', 'completed', 'COLLECTED', 'COMPLETED'],
+                      ['collected', 'completed', 'COLLECTED', 'AWAITING_PAYMENT', 'PAID', 'RECYCLING', 'COMPLETED'],
                     ],
                   },
                   {
@@ -866,7 +886,8 @@ export const getCustomerDashboardAnalytics = async (customerId: string) => {
         {
           $match: {
             ...customerFilter,
-            status: { $in: ['paid', 'completed', 'succeeded'] },
+            status: { $in: ['PAID', 'paid', 'completed', 'succeeded'] },
+            verified: { $ne: false },
           },
         },
         {
