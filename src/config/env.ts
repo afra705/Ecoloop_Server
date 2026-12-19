@@ -16,6 +16,7 @@ interface EnvConfig {
   STRIPE_PUBLISHABLE_KEY: string;
   STRIPE_WEBHOOK_SECRET: string;
   STRIPE_CURRENCY: string;
+  GEMINI_API_KEY: string;
 }
 
 const getEnvVar = (key: string, defaultValue?: string): string => {
@@ -40,4 +41,5 @@ export const env: EnvConfig = {
   STRIPE_PUBLISHABLE_KEY: process.env.STRIPE_PUBLISHABLE_KEY ?? '',
   STRIPE_WEBHOOK_SECRET: getEnvVar('STRIPE_WEBHOOK_SECRET'),
   STRIPE_CURRENCY: (process.env.STRIPE_CURRENCY ?? 'usd').trim().toLowerCase(),
+  GEMINI_API_KEY: (process.env.GEMINI_API_KEY ?? '').trim(),
 };

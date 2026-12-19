@@ -17,6 +17,7 @@ import {
   pickupRequestOperatorRoutes,
 } from '../modules/pickup-requests/pickup-request.route.js';
 import { recyclingOperatorRoutes } from '../modules/recycling/recycling.route.js';
+import { aiRoutes } from '../modules/ai/ai.route.js';
 import { ApiError } from '../utils/ApiError.js';
 import { ApiResponse } from '../utils/ApiResponse.js';
 import { uploadImageToImgBB } from '../utils/imgbb.js';
@@ -92,6 +93,12 @@ router.use(
   requireAuth,
   requireRole('customer'),
   paymentCustomerRoutes
+);
+router.use(
+  '/ai',
+  requireAuth,
+  requireRole('customer', 'operator', 'admin'),
+  aiRoutes
 );
 
 router.get('/', (_req: Request, res: Response) => {

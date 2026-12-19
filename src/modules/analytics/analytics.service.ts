@@ -984,7 +984,8 @@ export const getCustomerDashboardAnalytics = async (customerId: string) => {
     ],
   };
 
-  const [summaryRows, paymentRows, recentRequests] = await Promise.all([
+  const [summaryRows, paymentRows, recentRequests, statusDistribution] =
+    await Promise.all([
     requestsCol
       .aggregate<{
         totalRequests: number;
@@ -1101,9 +1102,14 @@ export const getCustomerDashboardAnalytics = async (customerId: string) => {
     requestsCol
       .aggregate<{
         id: string;
+        requestNumber: string;
         categoryName: string;
+        location: string;
         scheduledDate: string;
+        timeSlot: string;
+        totalWeightKg: number;
         status: string;
+        paymentStatus: string;
       }>([
         { $match: customerFilter },
         { $sort: { createdAt: -1 } },
@@ -1112,6 +1118,9 @@ export const getCustomerDashboardAnalytics = async (customerId: string) => {
           $project: {
             _id: 0,
             id: { $toString: '$_id' },
+            requestNumber: {
+              $ifNull: ['$requestNumber', { $toString: '$_id' }],
+            },
             categoryName: {
               $ifNull: [
                 { $arrayElemAt: ['$items.categoryName', 0] },
@@ -1123,15 +1132,67 @@ export const getCustomerDashboardAnalytics = async (customerId: string) => {
                 },
               ],
             },
-            scheduledDate: {
+            location: {
               $ifNull: [
-                '$preferredDate',
-                { $ifNull: ['$scheduledDate', { $ifNull: ['$pickupDate', ''] }] },
+                '$areaSnapshot.areaName',
+                { $ifNull: ['$pickupAddress', ''] },
               ],
             },
-            status: { $ifNull: ['$status', 'pending'] },
+            scheduledDate: {
+              $ifNull: [
+                '$confirmedDate',
+                {
+                  $ifNull: [
+                    '$preferredDate',
+                    { $ifNull: ['$scheduledDate', { $ifNull: ['$pickupDate', ''] }] },
+                  ],
+                },
+              ],
+            },
+            timeSlot: {
+              $ifNull: ['$confirmedTimeSlot', { $ifNull: ['$timeSlot', ''] }],
+            },
+            totalWeightKg: {
+              $round: [
+                {
+                  $toDouble: {
+                    $ifNull: [
+                      '$actualWeightKg',
+                      {
+                        $ifNull: [
+                          '$totalEstimatedWeightKg',
+                          { $ifNull: ['$estimatedWeightKg', 0] },
+                        ],
+                      },
+                    ],
+                  },
+                },
+                2,
+              ],
+            },
+            status: { $ifNull: ['$status', 'REQUESTED'] },
+            paymentStatus: { $ifNull: ['$paymentStatus', 'UNPAID'] },
           },
         },
+      ])
+      .toArray(),
+    requestsCol
+      .aggregate<StatusDistributionItem>([
+        { $match: customerFilter },
+        {
+          $group: {
+            _id: { $ifNull: ['$status', 'REQUESTED'] },
+            count: { $sum: 1 },
+          },
+        },
+        {
+          $project: {
+            _id: 0,
+            status: '$_id',
+            count: 1,
+          },
+        },
+        { $sort: { count: -1 } },
       ])
       .toArray(),
   ]);
@@ -1150,5 +1211,6 @@ export const getCustomerDashboardAnalytics = async (customerId: string) => {
       totalAmountPaid: paymentRows[0]?.totalAmountPaid ?? 0,
     },
     recentRequests,
+    statusDistribution,
   };
 };
