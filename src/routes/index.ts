@@ -18,6 +18,7 @@ import {
 } from '../modules/pickup-requests/pickup-request.route.js';
 import { recyclingOperatorRoutes } from '../modules/recycling/recycling.route.js';
 import { aiRoutes } from '../modules/ai/ai.route.js';
+import { userProfileRoutes } from '../modules/users/user.route.js';
 import { ApiError } from '../utils/ApiError.js';
 import { ApiResponse } from '../utils/ApiResponse.js';
 import { uploadImageToImgBB } from '../utils/imgbb.js';
@@ -52,6 +53,12 @@ router.post(
       next(error);
     }
   }
+);
+router.use(
+  '/profile',
+  requireAuth,
+  requireRole('customer', 'operator', 'admin'),
+  userProfileRoutes
 );
 router.use(
   '/notifications',

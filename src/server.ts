@@ -10,7 +10,12 @@ import { stripeWebhookHandler } from './modules/payments/payment.controller.js';
 import apiRoutes from './routes/index.js';
 
 const app = express();
-
+app.get("/", (req, res) => {
+  res.status(200).json({
+    success: true,
+    message: "Smart Garbage Management API is running!",
+  });
+});
 app.use(
   cors({
     origin: env.CLIENT_URL,

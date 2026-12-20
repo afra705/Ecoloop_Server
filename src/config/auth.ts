@@ -22,6 +22,7 @@ const createAuthInstance = () => {
       enabled: true,
       minPasswordLength: 8,
     },
+    
     session: {
       // 7 days session lifetime, refreshed daily on active requests
       expiresIn: 60 * 60 * 24 * 7,
@@ -46,9 +47,13 @@ const createAuthInstance = () => {
         adminRoles: ['admin'],
       }),
     ],
-    advanced: {
-      useSecureCookies: env.NODE_ENV === 'production',
-    },
+advanced: {
+  useSecureCookies: env.NODE_ENV === 'production',
+  defaultCookieAttributes: {
+    sameSite: 'none',
+    secure: true,
+  },
+},
   });
 };
 
