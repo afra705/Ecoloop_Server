@@ -32,9 +32,13 @@ export const env: EnvConfig = {
   NODE_ENV: process.env.NODE_ENV ?? 'development',
   MONGODB_URI: getEnvVar('MONGODB_URI'),
   DB_NAME: process.env.DB_NAME ?? 'smart_garbage_management',
-  CLIENT_URL: process.env.CLIENT_URL ?? 'http://localhost:3000',
+  CLIENT_URL: (process.env.CLIENT_URL ?? 'http://localhost:3000')
+    .trim()
+    .replace(/\/+$/, ''),
   BETTER_AUTH_SECRET: getEnvVar('BETTER_AUTH_SECRET'),
-  BETTER_AUTH_URL: process.env.BETTER_AUTH_URL ?? 'http://localhost:5000',
+  BETTER_AUTH_URL: (process.env.BETTER_AUTH_URL ?? 'http://localhost:5000')
+    .trim()
+    .replace(/\/+$/, ''),
   ADMIN_SETUP_TOKEN: getEnvVar('ADMIN_SETUP_TOKEN'),
   IMGBB_API_KEY: getEnvVar('IMGBB_API_KEY'),
   STRIPE_SECRET_KEY: getEnvVar('STRIPE_SECRET_KEY'),

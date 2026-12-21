@@ -1,9 +1,8 @@
 import { NextFunction, Request, Response } from 'express';
-import { ApiError } from '../../utils/ApiError.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
-import { AreaStatus } from './area.model.js';
 import * as areaService from './area.service.js';
 import {
+  validateAdminAreasQuery,
   validateAreaStatus,
   validateCreateArea,
   validateUpdateArea,
@@ -15,23 +14,15 @@ export const listAdminAreasHandler = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    const search =
-      typeof req.query.search === 'string' ? req.query.search : undefined;
-    const rawStatus = req.query.status;
-
-    let status: 'all' | AreaStatus = 'all';
-    if (rawStatus === 'active' || rawStatus === 'inactive' || rawStatus === 'all') {
-      status = rawStatus;
-    } else if (rawStatus !== undefined && rawStatus !== '') {
-      throw new ApiError(400, 'Invalid status filter.');
-    }
-
-    const areas = await areaService.listAdminAreas({ search, status });
+    const query = validateAdminAreasQuery(
+      (req.query ?? {}) as Record<string, unknown>
+    );
+    const result = await areaService.listAdminAreas(query);
 
     res
       .status(200)
       .json(
-        new ApiResponse(200, { areas }, 'Service areas retrieved successfully.')
+        new ApiResponse(200, result, 'Service areas retrieved successfully.')
       );
   } catch (error) {
     next(error);

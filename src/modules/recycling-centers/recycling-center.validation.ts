@@ -1,4 +1,10 @@
 import { ApiError } from '../../utils/ApiError.js';
+import {
+  parsePageAndEnforcedLimit,
+  parseSearchParam,
+  parseSortBy,
+  parseSortOrder,
+} from '../../utils/pagination.js';
 import { RecyclingCenterStatus } from './recycling-center.model.js';
 
 export interface CreateRecyclingCenterInput {
@@ -230,10 +236,7 @@ export const validateRecyclingCenterStatus = (
 export const validateAdminRecyclingCentersQuery = (
   query: Record<string, unknown>
 ): AdminRecyclingCentersQueryInput => {
-  const search =
-    typeof query.search === 'string' && query.search.trim()
-      ? query.search.trim()
-      : undefined;
+  const search = parseSearchParam(query.search);
 
   let status: 'all' | RecyclingCenterStatus = 'all';
   if (
@@ -253,42 +256,19 @@ export const validateAdminRecyclingCentersQuery = (
     }
   }
 
-  const rawPage = query.page !== undefined ? Number(query.page) : 1;
-  if (!Number.isInteger(rawPage) || rawPage < 1) {
-    throw new ApiError(400, 'Page must be a positive integer.');
-  }
-
-  const rawLimit = query.limit !== undefined ? Number(query.limit) : 10;
-  if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 100) {
-    throw new ApiError(400, 'Limit must be an integer between 1 and 100.');
-  }
-
-  let sortBy: RecyclingCenterSortField = 'createdAt';
-  if (query.sortBy !== undefined && query.sortBy !== '') {
-    if (
-      typeof query.sortBy !== 'string' ||
-      !ALLOWED_CENTER_SORT_FIELDS.includes(
-        query.sortBy as RecyclingCenterSortField
-      )
-    ) {
-      throw new ApiError(400, 'Invalid sortBy field.');
-    }
-    sortBy = query.sortBy as RecyclingCenterSortField;
-  }
-
-  let sortOrder: 'asc' | 'desc' = 'desc';
-  if (query.sortOrder !== undefined && query.sortOrder !== '') {
-    if (query.sortOrder !== 'asc' && query.sortOrder !== 'desc') {
-      throw new ApiError(400, 'sortOrder must be either "asc" or "desc".');
-    }
-    sortOrder = query.sortOrder;
-  }
+  const { page, limit } = parsePageAndEnforcedLimit(query);
+  const sortBy = parseSortBy(
+    query.sortBy,
+    ALLOWED_CENTER_SORT_FIELDS,
+    'createdAt'
+  );
+  const sortOrder = parseSortOrder(query.sortOrder, 'desc');
 
   return {
     ...(search ? { search } : {}),
     status,
-    page: rawPage,
-    limit: rawLimit,
+    page,
+    limit,
     sortBy,
     sortOrder,
   };

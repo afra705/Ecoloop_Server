@@ -5,6 +5,11 @@ import { getAuth } from '../../config/auth.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { toApiError } from '../../utils/authError.js';
 import {
+  buildPaginationMeta,
+  escapeRegex as escapeRegexUtil,
+  PaginationMeta,
+} from '../../utils/pagination.js';
+import {
   getPickupRequestsCollection,
   getUsersCollection,
   OperatorAccountStatus,
@@ -16,6 +21,7 @@ import {
   UserDocument,
 } from './operator.model.js';
 import {
+  AdminOperatorsQueryInput,
   CreateOperatorInput,
   UpdateOperatorInput,
 } from './operator.validation.js';
@@ -85,40 +91,121 @@ export const getOperatorStats = async (
   };
 };
 
-export const listOperators = async (filters: {
-  search?: string;
-  status?: 'all' | OperatorAccountStatus;
-}): Promise<OperatorDTO[]> => {
+export const listOperators = async (
+  filters: AdminOperatorsQueryInput
+): Promise<{
+  operators: OperatorDTO[];
+  pagination: PaginationMeta;
+  serviceAreas: string[];
+}> => {
   const usersCollection = getUsersCollection();
-  const query: Filter<UserDocument> = { role: 'operator' };
+  const andConditions: Filter<UserDocument>[] = [{ role: 'operator' }];
 
   if (filters.status === 'active') {
-    query.banned = { $ne: true };
+    andConditions.push({ banned: { $ne: true } });
   } else if (filters.status === 'inactive') {
-    query.banned = true;
+    andConditions.push({ banned: true });
   }
 
-  if (filters.search && filters.search.trim()) {
-    const pattern = escapeRegex(filters.search.trim());
-    query.$or = [
+  if (filters.serviceArea) {
+    andConditions.push({
+      serviceZone: {
+        $regex: `^${escapeRegexUtil(filters.serviceArea)}$`,
+        $options: 'i',
+      },
+    });
+  }
+
+  if (filters.search) {
+    const pattern = escapeRegexUtil(filters.search);
+    const searchOr: Filter<UserDocument>[] = [
       { name: { $regex: pattern, $options: 'i' } },
       { email: { $regex: pattern, $options: 'i' } },
       { phone: { $regex: pattern, $options: 'i' } },
+      { serviceZone: { $regex: pattern, $options: 'i' } },
+      { _id: filters.search },
     ];
+    if (ObjectId.isValid(filters.search)) {
+      searchOr.push({ _id: new ObjectId(filters.search) });
+    }
+    andConditions.push({ $or: searchOr });
   }
 
+  const query: Filter<UserDocument> =
+    andConditions.length === 1 ? andConditions[0] : { $and: andConditions };
+
+  const [total, rawServiceZones] = await Promise.all([
+    usersCollection.countDocuments(query),
+    usersCollection.distinct('serviceZone', {
+      role: 'operator',
+      serviceZone: { $type: 'string', $ne: '' },
+    }),
+  ]);
+
+  const { pagination, skip, limit } = buildPaginationMeta(
+    total,
+    filters.page,
+    filters.limit
+  );
+
+  const sortDirection = filters.sortOrder === 'asc' ? 1 : -1;
   const docs = await usersCollection
     .find(query)
-    .sort({ createdAt: -1 })
+    .sort({ [filters.sortBy]: sortDirection, _id: -1 })
+    .skip(skip)
+    .limit(limit)
     .toArray();
 
-  return Promise.all(
+  const operators = await Promise.all(
     docs.map(async (doc) => {
       const id = typeof doc._id === 'string' ? doc._id : doc._id.toHexString();
       const stats = await getOperatorStats(id);
       return toOperatorDTO(doc, stats);
     })
   );
+
+  const serviceAreas = rawServiceZones
+    .filter((zone): zone is string => typeof zone === 'string' && zone.trim().length > 0)
+    .map((zone) => zone.trim())
+    .sort((a, b) => a.localeCompare(b));
+
+  return {
+    operators,
+    pagination,
+    serviceAreas,
+  };
+};
+
+export interface OperatorOptionDTO {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  serviceArea: string;
+}
+
+export const listActiveOperatorOptions = async (): Promise<
+  OperatorOptionDTO[]
+> => {
+  const usersCollection = getUsersCollection();
+  const docs = await usersCollection
+    .find({ role: 'operator', banned: { $ne: true } })
+    .sort({ name: 1 })
+    .project<Pick<UserDocument, '_id' | 'name' | 'email' | 'phone' | 'serviceZone'>>({
+      name: 1,
+      email: 1,
+      phone: 1,
+      serviceZone: 1,
+    })
+    .toArray();
+
+  return docs.map((doc) => ({
+    id: typeof doc._id === 'string' ? doc._id : doc._id.toHexString(),
+    name: doc.name ?? '',
+    email: doc.email ?? '',
+    phone: doc.phone ?? '',
+    serviceArea: doc.serviceZone ?? '',
+  }));
 };
 
 export const getOperatorById = async (
@@ -214,6 +301,7 @@ export const createOperator = async (
       name: user.name,
       email: user.email,
       phone: user.phone ?? input.phone,
+      serviceArea: '',
       status: user.banned ? 'inactive' : 'active',
       assignedRequests: 0,
       completedCollections: 0,

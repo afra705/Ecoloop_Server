@@ -1,4 +1,10 @@
 import { ApiError } from '../../utils/ApiError.js';
+import {
+  parsePageAndEnforcedLimit,
+  parseSearchParam,
+  parseSortBy,
+  parseSortOrder,
+} from '../../utils/pagination.js';
 import { AreaStatus } from './area.model.js';
 
 export interface CreateAreaInput {
@@ -124,4 +130,49 @@ export const validateAreaStatus = (
     return body.status;
   }
   throw new ApiError(400, 'Status must be either "active" or "inactive".');
+};
+
+export const ALLOWED_AREA_SORT_FIELDS = ['createdAt', 'name', 'city'] as const;
+
+export type AreaSortField = (typeof ALLOWED_AREA_SORT_FIELDS)[number];
+
+export interface AdminAreasQueryInput {
+  search?: string;
+  status: 'all' | AreaStatus;
+  page: number;
+  limit: number;
+  sortBy: AreaSortField;
+  sortOrder: 'asc' | 'desc';
+}
+
+export const validateAdminAreasQuery = (
+  query: Record<string, unknown>
+): AdminAreasQueryInput => {
+  const search = parseSearchParam(query.search);
+
+  let status: 'all' | AreaStatus = 'all';
+  if (
+    query.status !== undefined &&
+    query.status !== '' &&
+    query.status !== 'all'
+  ) {
+    if (query.status === 'active' || query.status === 'inactive') {
+      status = query.status;
+    } else {
+      throw new ApiError(400, 'Invalid status filter.');
+    }
+  }
+
+  const { page, limit } = parsePageAndEnforcedLimit(query);
+  const sortBy = parseSortBy(query.sortBy, ALLOWED_AREA_SORT_FIELDS, 'createdAt');
+  const sortOrder = parseSortOrder(query.sortOrder, 'desc');
+
+  return {
+    ...(search ? { search } : {}),
+    status,
+    page,
+    limit,
+    sortBy,
+    sortOrder,
+  };
 };

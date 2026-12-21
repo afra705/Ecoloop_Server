@@ -1,5 +1,6 @@
 import { Filter, ObjectId } from 'mongodb';
 import { ApiError } from '../../utils/ApiError.js';
+import { buildPaginationMeta } from '../../utils/pagination.js';
 import { getRecyclingRecordsCollection } from '../recycling/recycling.model.js';
 import {
   getRecyclingCentersCollection,
@@ -67,18 +68,20 @@ export const listAdminRecyclingCenters = async (
     ];
   }
 
-  const sortDirection = filters.sortOrder === 'asc' ? 1 : -1;
-  const skip = (filters.page - 1) * filters.limit;
+  const total = await col.countDocuments(query);
+  const { pagination, skip, limit } = buildPaginationMeta(
+    total,
+    filters.page,
+    filters.limit
+  );
 
-  const [total, docs] = await Promise.all([
-    col.countDocuments(query),
-    col
-      .find(query)
-      .sort({ [filters.sortBy]: sortDirection })
-      .skip(skip)
-      .limit(filters.limit)
-      .toArray(),
-  ]);
+  const sortDirection = filters.sortOrder === 'asc' ? 1 : -1;
+  const docs = await col
+    .find(query)
+    .sort({ [filters.sortBy]: sortDirection, _id: -1 })
+    .skip(skip)
+    .limit(limit)
+    .toArray();
 
   const centers = await Promise.all(
     docs.map(async (doc) => {
@@ -89,12 +92,7 @@ export const listAdminRecyclingCenters = async (
 
   return {
     centers,
-    pagination: {
-      total,
-      page: filters.page,
-      limit: filters.limit,
-      totalPages: Math.max(1, Math.ceil(total / filters.limit)),
-    },
+    pagination,
   };
 };
 

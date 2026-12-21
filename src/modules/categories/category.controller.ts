@@ -2,9 +2,9 @@ import { NextFunction, Request, Response } from 'express';
 import { ApiError } from '../../utils/ApiError.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
 import { uploadImageToImgBB } from '../../utils/imgbb.js';
-import { CategoryStatus } from './category.model.js';
 import * as categoryService from './category.service.js';
 import {
+  validateAdminCategoriesQuery,
   validateCreateCategory,
   validateUpdateCategory,
 } from './category.validation.js';
@@ -48,28 +48,17 @@ export const getAdminCategoriesHandler = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    const search =
-      typeof req.query.search === 'string' ? req.query.search : undefined;
-    const rawStatus = req.query.status;
-
-    let status: CategoryStatus | undefined;
-    if (rawStatus === 'active' || rawStatus === 'inactive') {
-      status = rawStatus;
-    } else if (rawStatus !== undefined && rawStatus !== '' && rawStatus !== 'all') {
-      throw new ApiError(400, 'Invalid status filter.');
-    }
-
-    const categories = await categoryService.getAdminCategories({
-      search,
-      status,
-    });
+    const query = validateAdminCategoriesQuery(
+      (req.query ?? {}) as Record<string, unknown>
+    );
+    const result = await categoryService.getAdminCategories(query);
 
     res
       .status(200)
       .json(
         new ApiResponse(
           200,
-          { categories },
+          result,
           'Waste categories retrieved successfully.'
         )
       );
@@ -132,6 +121,9 @@ export const updateCategoryHandler = async (
       (req.body ?? {}) as Record<string, unknown>
     );
     const uploadedImageUrl = await getUploadedImageUrl(req);
+    if (!uploadedImageUrl && Object.keys(input).length === 0) {
+      throw new ApiError(400, 'At least one field or image is required to update.');
+    }
     const category = await categoryService.updateCategory(
       String(req.params.id),
       input,

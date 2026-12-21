@@ -4,7 +4,11 @@ import { env } from '../../config/env.js';
 import { stripe } from '../../config/stripe.js';
 import { AuthUser } from '../../middlewares/auth.middleware.js';
 import { ApiError } from '../../utils/ApiError.js';
-import { notifySafely } from '../notifications/notification.service.js';
+import {
+  notifyManySafely,
+  type CreateNotificationInput,
+} from '../notifications/notification.service.js';
+import { getUsersCollection } from '../operators/operator.model.js';
 import {
   getPickupRequestsCollection,
   PaymentStatus,
@@ -362,6 +366,114 @@ const extractPaymentMethodAndTransaction = async (
   };
 };
 
+const syncPaidRequestRecord = async (
+  paidPayment: PaymentDocument & { _id: ObjectId }
+): Promise<void> => {
+  const requestsCol = getPickupRequestsCollection();
+  const reqObjId = new ObjectId(paidPayment.requestId);
+  const paidDate = paidPayment.paidAt ?? new Date();
+  const paidIso =
+    paidDate instanceof Date
+      ? paidDate.toISOString()
+      : new Date(paidDate).toISOString();
+  const txLabel =
+    paidPayment.transactionId ||
+    paidPayment.stripePaymentIntentId ||
+    paidPayment.stripeCheckoutSessionId;
+
+  const timelineEntry: PickupRequestTimelineEntry = {
+    action: 'PAID',
+    actorId: paidPayment.customerId,
+    actorName: paidPayment.customer.name,
+    actorRole: 'customer',
+    note: `Verified Stripe payment of $${paidPayment.amount.toFixed(2)} ${paidPayment.currency.toUpperCase()} (${txLabel}).`,
+    timestamp: paidIso,
+  };
+
+  const updatedRequest = await requestsCol.findOneAndUpdate(
+    {
+      _id: reqObjId,
+      paymentStatus: { $ne: 'PAID' },
+      status: 'AWAITING_PAYMENT',
+    },
+    {
+      $set: {
+        paymentStatus: 'PAID',
+        status: 'PAID',
+        paidAt: paidIso,
+        updatedAt: new Date(),
+      },
+      $push: {
+        timeline: timelineEntry,
+      },
+    },
+    { returnDocument: 'after' }
+  );
+
+  const reqDoc = updatedRequest ?? (await requestsCol.findOne({ _id: reqObjId }));
+  const paymentIdStr = paidPayment._id.toHexString();
+  const formattedAmount = `$${paidPayment.amount.toFixed(2)} ${paidPayment.currency.toUpperCase()}`;
+
+  const notifications: CreateNotificationInput[] = [
+    {
+      userId: paidPayment.customerId,
+      recipientRole: 'customer',
+      type: 'PAYMENT_COMPLETED',
+      title: 'Payment successful',
+      message: `Your payment of ${formattedAmount} for request ${paidPayment.requestNumber} was successful.`,
+      relatedRequestId: paidPayment.requestId,
+      requestNumber: paidPayment.requestNumber,
+      eventKey: `PAYMENT_COMPLETED:${paidPayment.requestId}:${paymentIdStr}`,
+    },
+  ];
+
+  const assignedOperatorId =
+    reqDoc?.operatorId || reqDoc?.assignedOperator?.id;
+  if (assignedOperatorId) {
+    notifications.push({
+      userId: assignedOperatorId,
+      recipientRole: 'operator',
+      type: 'PAYMENT_COMPLETED',
+      title: 'Customer payment completed',
+      message: `${paidPayment.customer.name} completed payment of ${formattedAmount} for request ${paidPayment.requestNumber}. You can proceed with recycling.`,
+      relatedRequestId: paidPayment.requestId,
+      requestNumber: paidPayment.requestNumber,
+      eventKey: `PAYMENT_COMPLETED_OPERATOR:${paidPayment.requestId}:${paymentIdStr}:${assignedOperatorId}`,
+    });
+  }
+
+  try {
+    const adminDocs = await getUsersCollection()
+      .find({ role: 'admin', banned: { $ne: true } })
+      .toArray();
+
+    for (const adminDoc of adminDocs) {
+      const adminId =
+        typeof adminDoc._id === 'string'
+          ? adminDoc._id
+          : adminDoc._id.toHexString();
+
+      notifications.push({
+        userId: adminId,
+        recipientRole: 'admin',
+        type: 'PAYMENT_COMPLETED',
+        title: 'Payment received',
+        message: `Payment of ${formattedAmount} received from ${paidPayment.customer.name} for request ${paidPayment.requestNumber}.`,
+        relatedRequestId: paidPayment.requestId,
+        requestNumber: paidPayment.requestNumber,
+        eventKey: `PAYMENT_COMPLETED_ADMIN:${paidPayment.requestId}:${paymentIdStr}:${adminId}`,
+      });
+    }
+  } catch (error) {
+    console.error(
+      '[Notifications] Failed to load admins for payment notification:',
+      error
+    );
+  }
+
+  await notifyManySafely(notifications);
+};
+
 const processVerifiedSuccessfulSession = async (
   session: Stripe.Checkout.Session,
   eventId: string
@@ -369,7 +481,6 @@ const processVerifiedSuccessfulSession = async (
   await ensurePaymentIndexes();
 
   const paymentsCol = getPaymentsCollection();
-  const requestsCol = getPickupRequestsCollection();
 
   const metadataPaymentId = session.metadata?.paymentId;
   const paymentQuery: Filter<PaymentDocument> =
@@ -447,6 +558,7 @@ const processVerifiedSuccessfulSession = async (
         $addToSet: { stripeEventIds: eventId },
       }
     );
+    await syncPaidRequestRecord(alreadyPaidForRequest);
     return { processed: false, reason: 'Request already paid.' };
   }
 
@@ -495,46 +607,7 @@ const processVerifiedSuccessfulSession = async (
     return { processed: false, reason: 'Payment already processed.' };
   }
 
-  const reqObjId = new ObjectId(payment.requestId);
-  const timelineEntry: PickupRequestTimelineEntry = {
-    action: 'PAID',
-    actorId: payment.customerId,
-    actorName: payment.customer.name,
-    actorRole: 'customer',
-    note: `Verified Stripe payment of $${payment.amount.toFixed(2)} ${payment.currency.toUpperCase()} (${transactionId}).`,
-    timestamp: nowIso,
-  };
-
-  await requestsCol.findOneAndUpdate(
-    {
-      _id: reqObjId,
-      paymentStatus: { $ne: 'PAID' },
-      status: 'AWAITING_PAYMENT',
-    },
-    {
-      $set: {
-        paymentStatus: 'PAID',
-        status: 'PAID',
-        paidAt: nowIso,
-        updatedAt: now,
-      },
-      $push: {
-        timeline: timelineEntry,
-      },
-    },
-    { returnDocument: 'after' }
-  );
-
-  await notifySafely({
-    userId: payment.customerId,
-    recipientRole: 'customer',
-    type: 'PAYMENT_COMPLETED',
-    title: 'Payment Verified',
-    message: `Your payment of $${payment.amount.toFixed(2)} ${payment.currency.toUpperCase()} for request ${payment.requestNumber} has been verified.`,
-    relatedRequestId: payment.requestId,
-    requestNumber: payment.requestNumber,
-    eventKey: `PAYMENT_COMPLETED:${payment.requestId}:${updatedPayment._id.toHexString()}`,
-  });
+  await syncPaidRequestRecord(updatedPayment);
 
   console.info(
     `[Stripe Webhook] Payment ${updatedPayment._id.toHexString()} marked PAID (verified=true) for request ${payment.requestNumber} (${payment.requestId}), session=${session.id}, tx=${transactionId}`
@@ -819,6 +892,93 @@ export interface RequestPaymentStatusResult {
   latestPayment: PaymentDTO | null;
 }
 
+const reconcileRequestPaymentsWithStripe = async (
+  customerId: string,
+  requestId: string,
+  requestedSessionId?: string
+): Promise<void> => {
+  const paymentsCol = getPaymentsCollection();
+
+  const existingPaidPayment = await paymentsCol.findOne({
+    requestId,
+    customerId,
+    status: 'PAID',
+  });
+  if (existingPaidPayment) {
+    await syncPaidRequestRecord(existingPaidPayment);
+    return;
+  }
+
+  const candidateDocs: Array<PaymentDocument & { _id: ObjectId }> = [];
+  if (requestedSessionId) {
+    const matchedDoc = await paymentsCol.findOne({
+      requestId,
+      customerId,
+      stripeCheckoutSessionId: requestedSessionId,
+    });
+    if (matchedDoc) {
+      candidateDocs.push(matchedDoc);
+    }
+  }
+
+  const recentAttemptDocs = await paymentsCol
+    .find({ requestId, customerId })
+    .sort({ createdAt: -1 })
+    .limit(3)
+    .toArray();
+
+  const seenSessionIds = new Set<string>();
+  const orderedCandidates = [...candidateDocs, ...recentAttemptDocs].filter(
+    (doc) => {
+      if (
+        !doc.stripeCheckoutSessionId ||
+        seenSessionIds.has(doc.stripeCheckoutSessionId)
+      ) {
+        return false;
+      }
+      seenSessionIds.add(doc.stripeCheckoutSessionId);
+      return true;
+    }
+  );
+
+  for (const candidate of orderedCandidates) {
+    try {
+      const session = await stripe.checkout.sessions.retrieve(
+        candidate.stripeCheckoutSessionId
+      );
+
+      if (session.payment_status === 'paid' && session.status === 'complete') {
+        const outcome = await processVerifiedSuccessfulSession(
+          session,
+          `session_retrieve:${session.id}`
+        );
+        if (outcome.processed) {
+          console.info(
+            `[Stripe Reconcile] Verified paid Checkout session ${session.id} directly with Stripe for request ${requestId}.`
+          );
+        }
+        return;
+      }
+
+      if (session.status === 'expired' && candidate.status === 'PENDING') {
+        await markPaymentAttemptFailed(
+          session,
+          `session_expired:${session.id}`,
+          'Stripe Checkout session expired.'
+        );
+      }
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Unable to retrieve Stripe session.';
+      console.warn(
+        `[Stripe Reconcile] Failed checking session ${candidate.stripeCheckoutSessionId}: ${message}`
+      );
+    }
+  }
+};
+
 export const getCustomerRequestPaymentStatus = async (
   customerId: string,
   requestId: string,
@@ -828,7 +988,7 @@ export const getCustomerRequestPaymentStatus = async (
   const requestsCol = getPickupRequestsCollection();
   const paymentsCol = getPaymentsCollection();
 
-  const reqDoc = await requestsCol.findOne({ _id: reqObjId });
+  let reqDoc = await requestsCol.findOne({ _id: reqObjId });
   if (!reqDoc) {
     throw new ApiError(404, 'Pickup request not found.');
   }
@@ -838,6 +998,16 @@ export const getCustomerRequestPaymentStatus = async (
       403,
       'You do not have permission to view payment status for this request.'
     );
+  }
+
+  // Fallback reconciliation: if webhook hasn't arrived yet (or failed delivery),
+  // directly verify the Checkout Session with Stripe's API before returning PENDING.
+  if (reqDoc.paymentStatus !== 'PAID' || reqDoc.status === 'AWAITING_PAYMENT') {
+    await reconcileRequestPaymentsWithStripe(customerId, requestId, sessionId);
+    const refreshedReqDoc = await requestsCol.findOne({ _id: reqObjId });
+    if (refreshedReqDoc) {
+      reqDoc = refreshedReqDoc;
+    }
   }
 
   let paymentDoc = sessionId

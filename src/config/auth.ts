@@ -1,4 +1,5 @@
 import { betterAuth } from 'better-auth';
+import { APIError } from 'better-auth/api';
 import { mongodbAdapter } from 'better-auth/adapters/mongodb';
 import { admin } from 'better-auth/plugins';
 import { getDB, getMongoClient } from './db.js';
@@ -8,15 +9,31 @@ import { ac, roles } from './permissions.js';
 export const USER_ROLES = ['customer', 'operator', 'admin'] as const;
 export type UserRole = (typeof USER_ROLES)[number];
 
+export const getTrustedOrigins = (): string[] => {
+  const clientOrigins = env.CLIENT_URL.split(',')
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
+  return Array.from(
+    new Set([
+      ...clientOrigins,
+      ...(env.BETTER_AUTH_URL ? [env.BETTER_AUTH_URL] : []),
+    ])
+  );
+};
+
 const createAuthInstance = () => {
   const db = getDB();
   const client = getMongoClient();
+  const isHttps =
+    env.NODE_ENV === 'production' ||
+    env.BETTER_AUTH_URL.startsWith('https://');
 
   return betterAuth({
     secret: env.BETTER_AUTH_SECRET,
     baseURL: env.BETTER_AUTH_URL,
     basePath: '/api/auth',
-    trustedOrigins: [env.CLIENT_URL],
+    trustedOrigins: getTrustedOrigins(),
     database: mongodbAdapter(db, { client }),
     emailAndPassword: {
       enabled: true,
@@ -37,6 +54,43 @@ const createAuthInstance = () => {
         },
       },
     },
+    databaseHooks: {
+      user: {
+        create: {
+          before: async (user) => {
+            const trimmedName =
+              typeof user.name === 'string' ? user.name.trim() : '';
+            if (trimmedName.length < 2 || trimmedName.length > 80) {
+              throw new APIError('BAD_REQUEST', {
+                message: 'Full name must be between 2 and 80 characters.',
+              });
+            }
+
+            const rawPhone = (user as { phone?: unknown }).phone;
+            const trimmedPhone =
+              typeof rawPhone === 'string' ? rawPhone.trim() : '';
+            const digitCount = trimmedPhone.replace(/\D/g, '').length;
+            if (
+              !/^[0-9+\-\s()]{6,20}$/.test(trimmedPhone) ||
+              digitCount < 7 ||
+              digitCount > 15
+            ) {
+              throw new APIError('BAD_REQUEST', {
+                message: 'Please enter a valid phone number (7–15 digits).',
+              });
+            }
+
+            return {
+              data: {
+                ...user,
+                name: trimmedName,
+                phone: trimmedPhone,
+              },
+            };
+          },
+        },
+      },
+    },
     plugins: [
       admin({
         ac,
@@ -47,13 +101,14 @@ const createAuthInstance = () => {
         adminRoles: ['admin'],
       }),
     ],
-advanced: {
-  useSecureCookies: env.NODE_ENV === 'production',
-  defaultCookieAttributes: {
-    sameSite: 'none',
-    secure: true,
-  },
-},
+    advanced: {
+      useSecureCookies: isHttps,
+      defaultCookieAttributes: {
+        httpOnly: true,
+        sameSite: isHttps ? 'none' : 'lax',
+        secure: isHttps,
+      },
+    },
   });
 };
 

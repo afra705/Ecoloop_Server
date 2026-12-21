@@ -1,9 +1,8 @@
 import { NextFunction, Request, Response } from 'express';
-import { ApiError } from '../../utils/ApiError.js';
 import { ApiResponse } from '../../utils/ApiResponse.js';
-import { OperatorAccountStatus } from './operator.model.js';
 import * as operatorService from './operator.service.js';
 import {
+  validateAdminOperatorsQuery,
   validateCreateOperator,
   validateOperatorStatus,
   validateUpdateOperator,
@@ -15,23 +14,37 @@ export const listOperatorsHandler = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    const search =
-      typeof req.query.search === 'string' ? req.query.search : undefined;
-    const rawStatus = req.query.status;
-
-    let status: 'all' | OperatorAccountStatus = 'all';
-    if (rawStatus === 'active' || rawStatus === 'inactive' || rawStatus === 'all') {
-      status = rawStatus;
-    } else if (rawStatus !== undefined && rawStatus !== '') {
-      throw new ApiError(400, 'Invalid status filter.');
-    }
-
-    const operators = await operatorService.listOperators({ search, status });
+    const query = validateAdminOperatorsQuery(
+      (req.query ?? {}) as Record<string, unknown>
+    );
+    const result = await operatorService.listOperators(query);
 
     res
       .status(200)
       .json(
-        new ApiResponse(200, { operators }, 'Operators retrieved successfully.')
+        new ApiResponse(200, result, 'Operators retrieved successfully.')
+      );
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const listOperatorOptionsHandler = async (
+  _req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const operators = await operatorService.listActiveOperatorOptions();
+
+    res
+      .status(200)
+      .json(
+        new ApiResponse(
+          200,
+          { operators },
+          'Active operator options retrieved successfully.'
+        )
       );
   } catch (error) {
     next(error);

@@ -1,5 +1,12 @@
 import { ApiError } from '../../utils/ApiError.js';
 import {
+  parseDateRange,
+  parsePageAndEnforcedLimit,
+  parseSearchParam,
+  parseSortBy,
+  parseSortOrder,
+} from '../../utils/pagination.js';
+import {
   PAYMENT_STATUSES,
   PaymentStatus,
   PICKUP_REQUEST_STATUSES,
@@ -38,6 +45,10 @@ export interface AdminRequestQueryInput {
   search?: string;
   status?: PickupRequestStatus;
   paymentStatus?: PaymentStatus;
+  operatorId?: string;
+  areaId?: string;
+  startDate?: string;
+  endDate?: string;
   page: number;
   limit: number;
   sortBy: AdminRequestSortField;
@@ -96,10 +107,29 @@ export const validateCreatePickupRequest = (
         ? item.description.trim().slice(0, 300)
         : undefined;
 
-    const wasteImageUrl =
+    const rawWasteImageUrl =
       typeof item.wasteImageUrl === 'string' && item.wasteImageUrl.trim()
         ? item.wasteImageUrl.trim()
         : undefined;
+
+    let wasteImageUrl: string | undefined;
+    if (rawWasteImageUrl) {
+      if (rawWasteImageUrl.length > 500) {
+        throw new ApiError(400, 'Waste image URL is too long.');
+      }
+      try {
+        const parsedUrl = new URL(rawWasteImageUrl);
+        if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+          throw new Error('Invalid protocol');
+        }
+        wasteImageUrl = rawWasteImageUrl;
+      } catch {
+        throw new ApiError(
+          400,
+          'Waste image URL must be a valid HTTP or HTTPS URL.'
+        );
+      }
+    }
 
     return {
       categoryId,
@@ -135,8 +165,11 @@ export const validateCreatePickupRequest = (
   }
 
   const timeSlot = typeof body.timeSlot === 'string' ? body.timeSlot.trim() : '';
-  if (!timeSlot) {
-    throw new ApiError(400, 'Please select a preferred time slot.');
+  if (
+    !timeSlot ||
+    !ALLOWED_TIME_SLOTS.includes(timeSlot as (typeof ALLOWED_TIME_SLOTS)[number])
+  ) {
+    throw new ApiError(400, 'Please select a valid pickup time slot.');
   }
 
   const instructions =
@@ -157,10 +190,7 @@ export const validateCreatePickupRequest = (
 export const validateAdminRequestQuery = (
   query: Record<string, unknown>
 ): AdminRequestQueryInput => {
-  const search =
-    typeof query.search === 'string' && query.search.trim()
-      ? query.search.trim()
-      : undefined;
+  const search = parseSearchParam(query.search);
 
   let status: PickupRequestStatus | undefined;
   if (query.status !== undefined && query.status !== '' && query.status !== 'all') {
@@ -188,41 +218,44 @@ export const validateAdminRequestQuery = (
     paymentStatus = query.paymentStatus as PaymentStatus;
   }
 
-  const rawPage = query.page !== undefined ? Number(query.page) : 1;
-  if (!Number.isInteger(rawPage) || rawPage < 1) {
-    throw new ApiError(400, 'Page must be a positive integer.');
-  }
+  const operatorId =
+    typeof query.operatorId === 'string' &&
+    query.operatorId.trim() &&
+    query.operatorId.trim() !== 'all'
+      ? query.operatorId.trim()
+      : undefined;
 
-  const rawLimit = query.limit !== undefined ? Number(query.limit) : 10;
-  if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 100) {
-    throw new ApiError(400, 'Limit must be an integer between 1 and 100.');
-  }
+  const areaId =
+    typeof query.areaId === 'string' &&
+    query.areaId.trim() &&
+    query.areaId.trim() !== 'all'
+      ? query.areaId.trim()
+      : undefined;
 
-  let sortBy: AdminRequestSortField = 'createdAt';
-  if (query.sortBy !== undefined && query.sortBy !== '') {
-    if (
-      typeof query.sortBy !== 'string' ||
-      !ALLOWED_ADMIN_SORT_FIELDS.includes(query.sortBy as AdminRequestSortField)
-    ) {
-      throw new ApiError(400, 'Invalid sortBy field.');
-    }
-    sortBy = query.sortBy as AdminRequestSortField;
-  }
+  const { startDate, endDate } = parseDateRange(
+    query.startDate,
+    query.endDate,
+    'Pickup'
+  );
 
-  let sortOrder: 'asc' | 'desc' = 'desc';
-  if (query.sortOrder !== undefined && query.sortOrder !== '') {
-    if (query.sortOrder !== 'asc' && query.sortOrder !== 'desc') {
-      throw new ApiError(400, 'sortOrder must be either "asc" or "desc".');
-    }
-    sortOrder = query.sortOrder;
-  }
+  const { page, limit } = parsePageAndEnforcedLimit(query);
+  const sortBy = parseSortBy(
+    query.sortBy,
+    ALLOWED_ADMIN_SORT_FIELDS,
+    'createdAt'
+  );
+  const sortOrder = parseSortOrder(query.sortOrder, 'desc');
 
   return {
     ...(search ? { search } : {}),
     ...(status ? { status } : {}),
     ...(paymentStatus ? { paymentStatus } : {}),
-    page: rawPage,
-    limit: rawLimit,
+    ...(operatorId ? { operatorId } : {}),
+    ...(areaId ? { areaId } : {}),
+    ...(startDate ? { startDate } : {}),
+    ...(endDate ? { endDate } : {}),
+    page,
+    limit,
     sortBy,
     sortOrder,
   };
@@ -242,6 +275,8 @@ export type OperatorRequestSortField =
 export interface OperatorRequestQueryInput {
   search?: string;
   status?: PickupRequestStatus;
+  startDate?: string;
+  endDate?: string;
   page: number;
   limit: number;
   sortBy: OperatorRequestSortField;
@@ -251,10 +286,7 @@ export interface OperatorRequestQueryInput {
 export const validateOperatorRequestQuery = (
   query: Record<string, unknown>
 ): OperatorRequestQueryInput => {
-  const search =
-    typeof query.search === 'string' && query.search.trim()
-      ? query.search.trim()
-      : undefined;
+  const search = parseSearchParam(query.search);
 
   let status: PickupRequestStatus | undefined;
   if (
@@ -271,42 +303,27 @@ export const validateOperatorRequestQuery = (
     status = query.status as PickupRequestStatus;
   }
 
-  const rawPage = query.page !== undefined ? Number(query.page) : 1;
-  if (!Number.isInteger(rawPage) || rawPage < 1) {
-    throw new ApiError(400, 'Page must be a positive integer.');
-  }
+  const { startDate, endDate } = parseDateRange(
+    query.startDate,
+    query.endDate,
+    'Pickup'
+  );
 
-  const rawLimit = query.limit !== undefined ? Number(query.limit) : 10;
-  if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 100) {
-    throw new ApiError(400, 'Limit must be an integer between 1 and 100.');
-  }
-
-  let sortBy: OperatorRequestSortField = 'preferredDate';
-  if (query.sortBy !== undefined && query.sortBy !== '') {
-    if (
-      typeof query.sortBy !== 'string' ||
-      !ALLOWED_OPERATOR_SORT_FIELDS.includes(
-        query.sortBy as OperatorRequestSortField
-      )
-    ) {
-      throw new ApiError(400, 'Invalid sortBy field.');
-    }
-    sortBy = query.sortBy as OperatorRequestSortField;
-  }
-
-  let sortOrder: 'asc' | 'desc' = 'asc';
-  if (query.sortOrder !== undefined && query.sortOrder !== '') {
-    if (query.sortOrder !== 'asc' && query.sortOrder !== 'desc') {
-      throw new ApiError(400, 'sortOrder must be either "asc" or "desc".');
-    }
-    sortOrder = query.sortOrder;
-  }
+  const { page, limit } = parsePageAndEnforcedLimit(query);
+  const sortBy = parseSortBy(
+    query.sortBy,
+    ALLOWED_OPERATOR_SORT_FIELDS,
+    'preferredDate'
+  );
+  const sortOrder = parseSortOrder(query.sortOrder, 'asc');
 
   return {
     ...(search ? { search } : {}),
     ...(status ? { status } : {}),
-    page: rawPage,
-    limit: rawLimit,
+    ...(startDate ? { startDate } : {}),
+    ...(endDate ? { endDate } : {}),
+    page,
+    limit,
     sortBy,
     sortOrder,
   };

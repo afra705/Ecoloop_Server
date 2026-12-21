@@ -1,6 +1,11 @@
 import { Filter, ObjectId } from 'mongodb';
 import { AuthUser } from '../../middlewares/auth.middleware.js';
 import { ApiError } from '../../utils/ApiError.js';
+import {
+  buildPaginationMeta,
+  escapeRegex as escapeRegexUtil,
+  PaginationMeta,
+} from '../../utils/pagination.js';
 import { notifySafely } from '../notifications/notification.service.js';
 import { getPaymentsCollection } from '../payments/payment.model.js';
 import {
@@ -223,7 +228,10 @@ export const listActiveRecyclingCenters = async (): Promise<
 export const listOperatorRecyclingRequests = async (
   operatorId: string,
   filters: OperatorRecyclingQueryInput
-): Promise<OperatorRecyclingDetail[]> => {
+): Promise<{
+  requests: OperatorRecyclingDetail[];
+  pagination: PaginationMeta;
+}> => {
   const requestsCol = getPickupRequestsCollection();
   const statusCondition =
     filters.status === 'all'
@@ -236,41 +244,76 @@ export const listOperatorRecyclingRequests = async (
     { status: statusCondition },
   ];
 
-  if (filters.search) {
-    const pattern = escapeRegex(filters.search);
+  if (filters.startDate || filters.endDate) {
+    const dateFilter: Record<string, string> = {};
+    if (filters.startDate) dateFilter.$gte = filters.startDate;
+    if (filters.endDate) dateFilter.$lte = filters.endDate;
     andConditions.push({
-      $or: [
-        { requestNumber: { $regex: pattern, $options: 'i' } },
-        { 'customer.name': { $regex: pattern, $options: 'i' } },
-      ],
-    });
+      'collection.collectionDate': dateFilter,
+    } as Filter<PickupRequestDocument>);
   }
 
-  const docs = await requestsCol
-    .find({ $and: andConditions })
-    .sort({ updatedAt: -1 })
+  if (filters.search) {
+    const pattern = escapeRegexUtil(filters.search);
+    const searchOr: Filter<PickupRequestDocument>[] = [
+      { requestNumber: { $regex: pattern, $options: 'i' } },
+      { 'customer.name': { $regex: pattern, $options: 'i' } },
+      { pickupAddress: { $regex: pattern, $options: 'i' } },
+      { 'areaSnapshot.areaName': { $regex: pattern, $options: 'i' } },
+      { 'areaSnapshot.city': { $regex: pattern, $options: 'i' } },
+    ];
+    if (ObjectId.isValid(filters.search)) {
+      searchOr.push({ _id: new ObjectId(filters.search) });
+    }
+    andConditions.push({ $or: searchOr });
+  }
+
+  const candidateDocs = await requestsCol
+    .find({ $and: andConditions }, { projection: { _id: 1 } })
     .toArray();
 
-  if (docs.length === 0) return [];
+  if (candidateDocs.length === 0) {
+    return {
+      requests: [],
+      pagination: buildPaginationMeta(0, filters.page, filters.limit).pagination,
+    };
+  }
 
-  const candidateIds = docs.map((d) => d._id.toHexString());
+  const candidateIds = candidateDocs.map((d) => d._id.toHexString());
   const paymentsCol = getPaymentsCollection();
-  const verifiedPayments = await paymentsCol
-    .find({
-      requestId: { $in: candidateIds },
-      status: 'PAID',
-      verified: true,
-    })
+  const verifiedRequestIds = await paymentsCol.distinct('requestId', {
+    requestId: { $in: candidateIds },
+    status: 'PAID',
+    verified: true,
+  });
+
+  const verifiedObjectIds = verifiedRequestIds
+    .filter((id): id is string => typeof id === 'string' && ObjectId.isValid(id))
+    .map((id) => new ObjectId(id));
+
+  const total = verifiedObjectIds.length;
+  const { pagination, skip, limit } = buildPaginationMeta(
+    total,
+    filters.page,
+    filters.limit
+  );
+
+  if (total === 0) {
+    return { requests: [], pagination };
+  }
+
+  const sortField =
+    filters.sortBy === 'collectionDate'
+      ? 'collection.collectionDate'
+      : filters.sortBy;
+  const sortDirection = filters.sortOrder === 'asc' ? 1 : -1;
+
+  const verifiedDocs = await requestsCol
+    .find({ _id: { $in: verifiedObjectIds } })
+    .sort({ [sortField]: sortDirection, updatedAt: -1, _id: -1 })
+    .skip(skip)
+    .limit(limit)
     .toArray();
-
-  const verifiedRequestIdSet = new Set(
-    verifiedPayments.map((p) => p.requestId)
-  );
-  const verifiedDocs = docs.filter((d) =>
-    verifiedRequestIdSet.has(d._id.toHexString())
-  );
-
-  if (verifiedDocs.length === 0) return [];
 
   const requestIds = verifiedDocs.map((d) => d._id.toHexString());
   const recordsCol = getRecyclingRecordsCollection();
@@ -296,7 +339,7 @@ export const listOperatorRecyclingRequests = async (
       .set(r.categoryId, toRecyclingRecordDTO(r, img));
   }
 
-  return verifiedDocs.map((doc) => {
+  const requests = verifiedDocs.map((doc) => {
     const reqId = doc._id.toHexString();
     const recordMap = recordsByReqId.get(reqId) ?? new Map();
     const recyclingRecords = validateAndBuildRecyclingItems(doc, recordMap);
@@ -317,6 +360,11 @@ export const listOperatorRecyclingRequests = async (
       },
     };
   });
+
+  return {
+    requests,
+    pagination,
+  };
 };
 
 export const getOperatorRecyclingDetail = async (

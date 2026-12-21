@@ -1,6 +1,11 @@
 import { Filter, ObjectId } from 'mongodb';
 import { ApiError } from '../../utils/ApiError.js';
 import {
+  buildPaginationMeta,
+  escapeRegex as escapeRegexUtil,
+  PaginationMeta,
+} from '../../utils/pagination.js';
+import {
   AreaDocument,
   AreaDTO,
   AreaSnapshot,
@@ -10,7 +15,11 @@ import {
   toAreaDTO,
   toAreaSnapshot,
 } from './area.model.js';
-import { CreateAreaInput, UpdateAreaInput } from './area.validation.js';
+import {
+  AdminAreasQueryInput,
+  CreateAreaInput,
+  UpdateAreaInput,
+} from './area.validation.js';
 
 const parseObjectId = (id: string): ObjectId => {
   if (!ObjectId.isValid(id)) {
@@ -36,10 +45,12 @@ export const countAreaUsage = async (areaId: ObjectId): Promise<number> => {
   });
 };
 
-export const listAdminAreas = async (filters: {
-  search?: string;
-  status?: 'all' | AreaStatus;
-}): Promise<AreaDTO[]> => {
+export const listAdminAreas = async (
+  filters: AdminAreasQueryInput
+): Promise<{
+  areas: AreaDTO[];
+  pagination: PaginationMeta;
+}> => {
   const collection = getAreasCollection();
   const query: Filter<AreaDocument> = {};
 
@@ -47,22 +58,46 @@ export const listAdminAreas = async (filters: {
     query.status = filters.status;
   }
 
-  if (filters.search && filters.search.trim()) {
-    const pattern = escapeRegex(filters.search.trim());
-    query.$or = [
+  if (filters.search) {
+    const pattern = escapeRegexUtil(filters.search);
+    const searchOr: Filter<AreaDocument>[] = [
       { name: { $regex: pattern, $options: 'i' } },
+      { code: { $regex: pattern, $options: 'i' } },
       { city: { $regex: pattern, $options: 'i' } },
+      { description: { $regex: pattern, $options: 'i' } },
     ];
+    if (ObjectId.isValid(filters.search)) {
+      searchOr.push({ _id: new ObjectId(filters.search) });
+    }
+    query.$or = searchOr;
   }
 
-  const docs = await collection.find(query).sort({ createdAt: -1 }).toArray();
+  const total = await collection.countDocuments(query);
+  const { pagination, skip, limit } = buildPaginationMeta(
+    total,
+    filters.page,
+    filters.limit
+  );
 
-  return Promise.all(
+  const sortDirection = filters.sortOrder === 'asc' ? 1 : -1;
+  const docs = await collection
+    .find(query)
+    .sort({ [filters.sortBy]: sortDirection, _id: -1 })
+    .skip(skip)
+    .limit(limit)
+    .toArray();
+
+  const areas = await Promise.all(
     docs.map(async (doc) => {
       const usageCount = await countAreaUsage(doc._id);
       return toAreaDTO(doc, usageCount);
     })
   );
+
+  return {
+    areas,
+    pagination,
+  };
 };
 
 export const listActiveAreas = async (): Promise<AreaDTO[]> => {

@@ -3,6 +3,7 @@ import {
   createOperatorHandler,
   deleteOperatorHandler,
   getOperatorByIdHandler,
+  listOperatorOptionsHandler,
   listOperatorsHandler,
   updateOperatorHandler,
   updateOperatorStatusHandler,
@@ -11,6 +12,7 @@ import {
 export const operatorAdminRoutes = Router();
 
 operatorAdminRoutes.get('/', listOperatorsHandler);
+operatorAdminRoutes.get('/options', listOperatorOptionsHandler);
 operatorAdminRoutes.get('/:id', getOperatorByIdHandler);
 operatorAdminRoutes.post('/', createOperatorHandler);
 operatorAdminRoutes.patch('/:id', updateOperatorHandler);

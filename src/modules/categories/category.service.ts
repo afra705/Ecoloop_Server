@@ -1,14 +1,19 @@
 import { Filter, ObjectId } from 'mongodb';
 import { ApiError } from '../../utils/ApiError.js';
 import {
+  buildPaginationMeta,
+  escapeRegex as escapeRegexUtil,
+  PaginationMeta,
+} from '../../utils/pagination.js';
+import {
   CategoryDocument,
   CategoryDTO,
-  CategoryStatus,
   getCategoriesCollection,
   getPickupRequestsCollection,
   toCategoryDTO,
 } from './category.model.js';
 import {
+  AdminCategoriesQueryInput,
   CreateCategoryInput,
   UpdateCategoryInput,
 } from './category.validation.js';
@@ -68,35 +73,53 @@ export const createCategory = async (
   return toCategoryDTO({ ...doc, _id: result.insertedId }, 0);
 };
 
-export const getAdminCategories = async (filters: {
-  search?: string;
-  status?: CategoryStatus;
-}): Promise<CategoryDTO[]> => {
+export const getAdminCategories = async (
+  filters: AdminCategoriesQueryInput
+): Promise<{
+  categories: CategoryDTO[];
+  pagination: PaginationMeta;
+}> => {
   const collection = getCategoriesCollection();
   const query: Filter<CategoryDocument> = {};
 
-  if (filters.status) {
+  if (filters.status === 'active' || filters.status === 'inactive') {
     query.status = filters.status;
   }
 
-  if (filters.search && filters.search.trim()) {
-    const pattern = escapeRegex(filters.search.trim());
+  if (filters.search) {
+    const pattern = escapeRegexUtil(filters.search);
     query.$or = [
       { name: { $regex: pattern, $options: 'i' } },
       { description: { $regex: pattern, $options: 'i' } },
     ];
   }
 
-  const docs = await collection.find(query).sort({ createdAt: -1 }).toArray();
+  const total = await collection.countDocuments(query);
+  const { pagination, skip, limit } = buildPaginationMeta(
+    total,
+    filters.page,
+    filters.limit
+  );
 
-  const results = await Promise.all(
+  const sortDirection = filters.sortOrder === 'asc' ? 1 : -1;
+  const docs = await collection
+    .find(query)
+    .sort({ [filters.sortBy]: sortDirection, _id: -1 })
+    .skip(skip)
+    .limit(limit)
+    .toArray();
+
+  const categories = await Promise.all(
     docs.map(async (doc) => {
       const usageCount = await countCategoryUsage(doc._id);
       return toCategoryDTO(doc, usageCount);
     })
   );
 
-  return results;
+  return {
+    categories,
+    pagination,
+  };
 };
 
 export const getActiveCategories = async (): Promise<CategoryDTO[]> => {

@@ -38,7 +38,7 @@ export const listOperatorRecyclingRequestsHandler = async (
     const query = validateOperatorRecyclingQuery(
       (req.query ?? {}) as Record<string, unknown>
     );
-    const requests = await recyclingService.listOperatorRecyclingRequests(
+    const result = await recyclingService.listOperatorRecyclingRequests(
       user.id,
       query
     );
@@ -48,7 +48,7 @@ export const listOperatorRecyclingRequestsHandler = async (
       .json(
         new ApiResponse(
           200,
-          { requests },
+          result,
           'Paid recycling requests retrieved successfully.'
         )
       );

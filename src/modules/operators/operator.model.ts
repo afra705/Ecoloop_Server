@@ -8,6 +8,7 @@ export interface UserDocument {
   name: string;
   email: string;
   phone?: string | null;
+  serviceZone?: string | null;
   role?: string;
   banned?: boolean | null;
   banReason?: string | null;
@@ -26,6 +27,7 @@ export interface OperatorDTO {
   name: string;
   email: string;
   phone: string;
+  serviceArea: string;
   status: OperatorAccountStatus;
   assignedRequests: number;
   completedCollections: number;
@@ -78,6 +80,7 @@ export const toOperatorDTO = (
   name: doc.name ?? '',
   email: doc.email ?? '',
   phone: doc.phone ?? '',
+  serviceArea: doc.serviceZone ?? '',
   status: doc.banned ? 'inactive' : 'active',
   assignedRequests: stats.assignedRequests,
   completedCollections: stats.completedCollections,

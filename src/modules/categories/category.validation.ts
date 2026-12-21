@@ -1,4 +1,10 @@
 import { ApiError } from '../../utils/ApiError.js';
+import {
+  parsePageAndEnforcedLimit,
+  parseSearchParam,
+  parseSortBy,
+  parseSortOrder,
+} from '../../utils/pagination.js';
 import { CategoryStatus } from './category.model.js';
 
 export interface CreateCategoryInput {
@@ -36,6 +42,27 @@ const parsePricePerKg = (value: unknown): number => {
   return Math.round(num * 100) / 100;
 };
 
+const parseOptionalImageUrl = (value: unknown): string | undefined => {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'string') {
+    throw new ApiError(400, 'Image URL must be a valid text URL.');
+  }
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length > 500) {
+    throw new ApiError(400, 'Image URL must not exceed 500 characters.');
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('Invalid protocol');
+    }
+    return trimmed;
+  } catch {
+    throw new ApiError(400, 'Image URL must be a valid HTTP or HTTPS URL.');
+  }
+};
+
 export const validateCreateCategory = (
   body: Record<string, unknown>
 ): CreateCategoryInput => {
@@ -66,8 +93,7 @@ export const validateCreateCategory = (
 
   const pricePerKg = parsePricePerKg(body.pricePerKg);
   const status = parseStatus(body.status, 'active');
-  const imageUrl =
-    typeof body.imageUrl === 'string' ? body.imageUrl.trim() : undefined;
+  const imageUrl = parseOptionalImageUrl(body.imageUrl);
 
   return {
     name,
@@ -119,9 +145,63 @@ export const validateUpdateCategory = (
     updates.status = parseStatus(body.status);
   }
 
-  if (typeof body.imageUrl === 'string' && body.imageUrl.trim()) {
-    updates.imageUrl = body.imageUrl.trim();
+  const parsedImageUrl = parseOptionalImageUrl(body.imageUrl);
+  if (parsedImageUrl) {
+    updates.imageUrl = parsedImageUrl;
   }
 
   return updates;
+};
+
+export const ALLOWED_CATEGORY_SORT_FIELDS = [
+  'createdAt',
+  'name',
+  'pricePerKg',
+] as const;
+
+export type CategorySortField = (typeof ALLOWED_CATEGORY_SORT_FIELDS)[number];
+
+export interface AdminCategoriesQueryInput {
+  search?: string;
+  status: 'all' | CategoryStatus;
+  page: number;
+  limit: number;
+  sortBy: CategorySortField;
+  sortOrder: 'asc' | 'desc';
+}
+
+export const validateAdminCategoriesQuery = (
+  query: Record<string, unknown>
+): AdminCategoriesQueryInput => {
+  const search = parseSearchParam(query.search);
+
+  let status: 'all' | CategoryStatus = 'all';
+  if (
+    query.status !== undefined &&
+    query.status !== '' &&
+    query.status !== 'all'
+  ) {
+    if (query.status === 'active' || query.status === 'inactive') {
+      status = query.status;
+    } else {
+      throw new ApiError(400, 'Invalid status filter.');
+    }
+  }
+
+  const { page, limit } = parsePageAndEnforcedLimit(query);
+  const sortBy = parseSortBy(
+    query.sortBy,
+    ALLOWED_CATEGORY_SORT_FIELDS,
+    'createdAt'
+  );
+  const sortOrder = parseSortOrder(query.sortOrder, 'desc');
+
+  return {
+    ...(search ? { search } : {}),
+    status,
+    page,
+    limit,
+    sortBy,
+    sortOrder,
+  };
 };

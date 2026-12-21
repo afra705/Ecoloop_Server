@@ -3,6 +3,10 @@ import { Filter, ObjectId } from 'mongodb';
 import { getDB } from '../../config/db.js';
 import { AuthUser } from '../../middlewares/auth.middleware.js';
 import { ApiError } from '../../utils/ApiError.js';
+import {
+  buildPaginationMeta,
+  escapeRegex as escapeRegexUtil,
+} from '../../utils/pagination.js';
 import { requireActiveAreaSnapshot } from '../areas/area.service.js';
 import { getCategoriesCollection } from '../categories/category.model.js';
 import {
@@ -286,47 +290,99 @@ export const listAdminPickupRequests = async (
   };
 }> => {
   const requestsCol = getPickupRequestsCollection();
-  const query: Filter<PickupRequestDocument> = {};
+  const andConditions: Filter<PickupRequestDocument>[] = [];
 
   if (filters.status) {
-    query.status = filters.status;
+    andConditions.push({ status: filters.status });
   }
 
   if (filters.paymentStatus) {
-    query.paymentStatus = filters.paymentStatus;
+    andConditions.push({ paymentStatus: filters.paymentStatus });
+  }
+
+  if (filters.operatorId) {
+    if (filters.operatorId === 'unassigned') {
+      andConditions.push({
+        $or: [
+          { operatorId: { $exists: false } },
+          { operatorId: '' },
+          { operatorId: null as unknown as string },
+        ],
+      });
+    } else {
+      const opCandidates: Array<string | ObjectId> = [filters.operatorId];
+      if (ObjectId.isValid(filters.operatorId)) {
+        opCandidates.push(new ObjectId(filters.operatorId));
+      }
+      andConditions.push({
+        $or: [
+          { operatorId: { $in: opCandidates as string[] } },
+          { 'assignedOperator.id': filters.operatorId },
+        ],
+      });
+    }
+  }
+
+  if (filters.areaId) {
+    const areaCandidates: Array<string | ObjectId> = [filters.areaId];
+    if (ObjectId.isValid(filters.areaId)) {
+      areaCandidates.push(new ObjectId(filters.areaId));
+    }
+    andConditions.push({
+      $or: [
+        { 'areaSnapshot.areaId': filters.areaId },
+        { areaId: { $in: areaCandidates } } as Filter<PickupRequestDocument>,
+      ],
+    });
+  }
+
+  if (filters.startDate || filters.endDate) {
+    const dateFilter: Record<string, string> = {};
+    if (filters.startDate) dateFilter.$gte = filters.startDate;
+    if (filters.endDate) dateFilter.$lte = filters.endDate;
+    andConditions.push({ preferredDate: dateFilter });
   }
 
   if (filters.search) {
-    const pattern = escapeRegex(filters.search);
-    query.$or = [
+    const pattern = escapeRegexUtil(filters.search);
+    const searchOr: Filter<PickupRequestDocument>[] = [
       { requestNumber: { $regex: pattern, $options: 'i' } },
       { 'customer.name': { $regex: pattern, $options: 'i' } },
+      { 'customer.email': { $regex: pattern, $options: 'i' } },
+      { 'customer.phone': { $regex: pattern, $options: 'i' } },
+      { pickupAddress: { $regex: pattern, $options: 'i' } },
+      { 'areaSnapshot.areaName': { $regex: pattern, $options: 'i' } },
+      { 'areaSnapshot.city': { $regex: pattern, $options: 'i' } },
+      { 'assignedOperator.name': { $regex: pattern, $options: 'i' } },
+      { status: { $regex: pattern, $options: 'i' } },
     ];
+    if (ObjectId.isValid(filters.search)) {
+      searchOr.push({ _id: new ObjectId(filters.search) });
+    }
+    andConditions.push({ $or: searchOr });
   }
 
+  const query: Filter<PickupRequestDocument> =
+    andConditions.length > 0 ? { $and: andConditions } : {};
+
+  const total = await requestsCol.countDocuments(query);
+  const { pagination, skip, limit } = buildPaginationMeta(
+    total,
+    filters.page,
+    filters.limit
+  );
+
   const sortDirection = filters.sortOrder === 'asc' ? 1 : -1;
-  const skip = (filters.page - 1) * filters.limit;
-
-  const [total, docs] = await Promise.all([
-    requestsCol.countDocuments(query),
-    requestsCol
-      .find(query)
-      .sort({ [filters.sortBy]: sortDirection })
-      .skip(skip)
-      .limit(filters.limit)
-      .toArray(),
-  ]);
-
-  const totalPages = Math.max(1, Math.ceil(total / filters.limit));
+  const docs = await requestsCol
+    .find(query)
+    .sort({ [filters.sortBy]: sortDirection, _id: -1 })
+    .skip(skip)
+    .limit(limit)
+    .toArray();
 
   return {
     requests: docs.map((doc) => toPickupRequestDTO(doc)),
-    pagination: {
-      total,
-      page: filters.page,
-      limit: filters.limit,
-      totalPages,
-    },
+    pagination,
   };
 };
 
@@ -676,42 +732,50 @@ export const listOperatorPickupRequests = async (
     andConditions.push({ status: filters.status });
   }
 
+  if (filters.startDate || filters.endDate) {
+    const dateFilter: Record<string, string> = {};
+    if (filters.startDate) dateFilter.$gte = filters.startDate;
+    if (filters.endDate) dateFilter.$lte = filters.endDate;
+    andConditions.push({ preferredDate: dateFilter });
+  }
+
   if (filters.search) {
-    const pattern = escapeRegex(filters.search);
-    andConditions.push({
-      $or: [
-        { requestNumber: { $regex: pattern, $options: 'i' } },
-        { 'customer.name': { $regex: pattern, $options: 'i' } },
-      ],
-    });
+    const pattern = escapeRegexUtil(filters.search);
+    const searchOr: Filter<PickupRequestDocument>[] = [
+      { requestNumber: { $regex: pattern, $options: 'i' } },
+      { 'customer.name': { $regex: pattern, $options: 'i' } },
+      { 'customer.phone': { $regex: pattern, $options: 'i' } },
+      { pickupAddress: { $regex: pattern, $options: 'i' } },
+      { 'areaSnapshot.areaName': { $regex: pattern, $options: 'i' } },
+      { 'areaSnapshot.city': { $regex: pattern, $options: 'i' } },
+    ];
+    if (ObjectId.isValid(filters.search)) {
+      searchOr.push({ _id: new ObjectId(filters.search) });
+    }
+    andConditions.push({ $or: searchOr });
   }
 
   const query: Filter<PickupRequestDocument> =
     andConditions.length === 1 ? andConditions[0] : { $and: andConditions };
 
+  const total = await requestsCol.countDocuments(query);
+  const { pagination, skip, limit } = buildPaginationMeta(
+    total,
+    filters.page,
+    filters.limit
+  );
+
   const sortDirection = filters.sortOrder === 'asc' ? 1 : -1;
-  const skip = (filters.page - 1) * filters.limit;
-
-  const [total, docs] = await Promise.all([
-    requestsCol.countDocuments(query),
-    requestsCol
-      .find(query)
-      .sort({ [filters.sortBy]: sortDirection })
-      .skip(skip)
-      .limit(filters.limit)
-      .toArray(),
-  ]);
-
-  const totalPages = Math.max(1, Math.ceil(total / filters.limit));
+  const docs = await requestsCol
+    .find(query)
+    .sort({ [filters.sortBy]: sortDirection, _id: -1 })
+    .skip(skip)
+    .limit(limit)
+    .toArray();
 
   return {
     requests: docs.map((doc) => toPickupRequestDTO(doc)),
-    pagination: {
-      total,
-      page: filters.page,
-      limit: filters.limit,
-      totalPages,
-    },
+    pagination,
   };
 };
 

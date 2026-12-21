@@ -1,4 +1,10 @@
 import { ApiError } from '../../utils/ApiError.js';
+import {
+  parsePageAndEnforcedLimit,
+  parseSearchParam,
+  parseSortBy,
+  parseSortOrder,
+} from '../../utils/pagination.js';
 import { OperatorAccountStatus } from './operator.model.js';
 
 export interface CreateOperatorInput {
@@ -94,4 +100,66 @@ export const validateOperatorStatus = (
     return body.status;
   }
   throw new ApiError(400, 'Status must be either "active" or "inactive".');
+};
+
+export const ALLOWED_OPERATOR_LIST_SORT_FIELDS = [
+  'createdAt',
+  'name',
+] as const;
+
+export type OperatorListSortField =
+  (typeof ALLOWED_OPERATOR_LIST_SORT_FIELDS)[number];
+
+export interface AdminOperatorsQueryInput {
+  search?: string;
+  status: 'all' | OperatorAccountStatus;
+  serviceArea?: string;
+  page: number;
+  limit: number;
+  sortBy: OperatorListSortField;
+  sortOrder: 'asc' | 'desc';
+}
+
+export const validateAdminOperatorsQuery = (
+  query: Record<string, unknown>
+): AdminOperatorsQueryInput => {
+  const search = parseSearchParam(query.search);
+
+  let status: 'all' | OperatorAccountStatus = 'all';
+  if (
+    query.status !== undefined &&
+    query.status !== '' &&
+    query.status !== 'all'
+  ) {
+    if (query.status === 'active' || query.status === 'inactive') {
+      status = query.status;
+    } else {
+      throw new ApiError(400, 'Invalid status filter.');
+    }
+  }
+
+  const serviceArea =
+    typeof query.serviceArea === 'string' &&
+    query.serviceArea.trim() &&
+    query.serviceArea.trim() !== 'all'
+      ? query.serviceArea.trim().slice(0, 120)
+      : undefined;
+
+  const { page, limit } = parsePageAndEnforcedLimit(query);
+  const sortBy = parseSortBy(
+    query.sortBy,
+    ALLOWED_OPERATOR_LIST_SORT_FIELDS,
+    'createdAt'
+  );
+  const sortOrder = parseSortOrder(query.sortOrder, 'desc');
+
+  return {
+    ...(search ? { search } : {}),
+    status,
+    ...(serviceArea ? { serviceArea } : {}),
+    page,
+    limit,
+    sortBy,
+    sortOrder,
+  };
 };

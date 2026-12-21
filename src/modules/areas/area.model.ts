@@ -6,6 +6,7 @@ export type AreaStatus = 'active' | 'inactive';
 export interface AreaDocument {
   _id?: ObjectId;
   name: string;
+  code?: string;
   city: string;
   description: string;
   status: AreaStatus;
@@ -16,6 +17,7 @@ export interface AreaDocument {
 export interface AreaDTO {
   id: string;
   name: string;
+  code?: string;
   city: string;
   description: string;
   status: AreaStatus;
@@ -75,6 +77,7 @@ export const toAreaDTO = (
 ): AreaDTO => ({
   id: doc._id.toHexString(),
   name: doc.name,
+  ...(doc.code ? { code: doc.code } : {}),
   city: doc.city,
   description: doc.description,
   status: doc.status === 'inactive' ? 'inactive' : 'active',
