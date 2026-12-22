@@ -122,6 +122,8 @@ export interface PickupRequestDocument {
   approvedBy?: AdminActionSnapshot;
   rejectedBy?: AdminActionSnapshot;
   rejectionReason?: string;
+  cancelledAt?: string;
+  cancellationReason?: string;
   confirmedDate?: string;
   confirmedTimeSlot?: string;
   scheduledAt?: string;
@@ -163,6 +165,8 @@ export interface PickupRequestDTO {
   approvedBy?: AdminActionSnapshot;
   rejectedBy?: AdminActionSnapshot;
   rejectionReason?: string;
+  cancelledAt?: string;
+  cancellationReason?: string;
   confirmedDate?: string;
   confirmedTimeSlot?: string;
   scheduledAt?: string;
@@ -223,6 +227,10 @@ export const toPickupRequestDTO = (
   ...(doc.approvedBy ? { approvedBy: doc.approvedBy } : {}),
   ...(doc.rejectedBy ? { rejectedBy: doc.rejectedBy } : {}),
   ...(doc.rejectionReason ? { rejectionReason: doc.rejectionReason } : {}),
+  ...(doc.cancelledAt ? { cancelledAt: doc.cancelledAt } : {}),
+  ...(doc.cancellationReason
+    ? { cancellationReason: doc.cancellationReason }
+    : {}),
   ...(doc.confirmedDate ? { confirmedDate: doc.confirmedDate } : {}),
   ...(doc.confirmedTimeSlot ? { confirmedTimeSlot: doc.confirmedTimeSlot } : {}),
   ...(doc.scheduledAt ? { scheduledAt: doc.scheduledAt } : {}),

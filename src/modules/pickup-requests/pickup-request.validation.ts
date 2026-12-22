@@ -41,6 +41,24 @@ export const ALLOWED_ADMIN_SORT_FIELDS = [
 
 export type AdminRequestSortField = (typeof ALLOWED_ADMIN_SORT_FIELDS)[number];
 
+export const ALLOWED_CUSTOMER_SORT_FIELDS = [
+  'createdAt',
+  'preferredDate',
+  'status',
+] as const;
+
+export type CustomerRequestSortField =
+  (typeof ALLOWED_CUSTOMER_SORT_FIELDS)[number];
+
+export interface CustomerRequestQueryInput {
+  search?: string;
+  status?: PickupRequestStatus;
+  page: number;
+  limit: number;
+  sortBy: CustomerRequestSortField;
+  sortOrder: 'asc' | 'desc';
+}
+
 export interface AdminRequestQueryInput {
   search?: string;
   status?: PickupRequestStatus;
@@ -184,6 +202,44 @@ export const validateCreatePickupRequest = (
     preferredDate,
     timeSlot,
     ...(instructions ? { instructions } : {}),
+  };
+};
+
+export const validateCustomerRequestQuery = (
+  query: Record<string, unknown>
+): CustomerRequestQueryInput => {
+  const search = parseSearchParam(query.search);
+
+  let status: PickupRequestStatus | undefined;
+  if (
+    query.status !== undefined &&
+    query.status !== '' &&
+    query.status !== 'all'
+  ) {
+    if (
+      typeof query.status !== 'string' ||
+      !PICKUP_REQUEST_STATUSES.includes(query.status as PickupRequestStatus)
+    ) {
+      throw new ApiError(400, 'Invalid request status filter.');
+    }
+    status = query.status as PickupRequestStatus;
+  }
+
+  const { page, limit } = parsePageAndEnforcedLimit(query);
+  const sortBy = parseSortBy(
+    query.sortBy,
+    ALLOWED_CUSTOMER_SORT_FIELDS,
+    'createdAt'
+  );
+  const sortOrder = parseSortOrder(query.sortOrder, 'desc');
+
+  return {
+    ...(search ? { search } : {}),
+    ...(status ? { status } : {}),
+    page,
+    limit,
+    sortBy,
+    sortOrder,
   };
 };
 
@@ -479,6 +535,28 @@ export const validateRejectRequestBody = (
     throw new ApiError(
       400,
       'Rejection reason is required (3 to 500 characters).'
+    );
+  }
+  return reason;
+};
+
+export const validateCancelRequestBody = (
+  body: Record<string, unknown>
+): string | undefined => {
+  if (body.reason === undefined || body.reason === null) {
+    return undefined;
+  }
+  if (typeof body.reason !== 'string') {
+    throw new ApiError(400, 'Cancellation reason must be text.');
+  }
+  const reason = body.reason.trim();
+  if (!reason) {
+    return undefined;
+  }
+  if (reason.length < 3 || reason.length > 500) {
+    throw new ApiError(
+      400,
+      'Cancellation reason must be between 3 and 500 characters.'
     );
   }
   return reason;

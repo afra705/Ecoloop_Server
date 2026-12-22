@@ -17,6 +17,8 @@ interface EnvConfig {
   STRIPE_WEBHOOK_SECRET: string;
   STRIPE_CURRENCY: string;
   GEMINI_API_KEY: string;
+  GOOGLE_CLIENT_ID: string;
+  GOOGLE_CLIENT_SECRET: string;
 }
 
 const getEnvVar = (key: string, defaultValue?: string): string => {
@@ -46,4 +48,10 @@ export const env: EnvConfig = {
   STRIPE_WEBHOOK_SECRET: getEnvVar('STRIPE_WEBHOOK_SECRET'),
   STRIPE_CURRENCY: (process.env.STRIPE_CURRENCY ?? 'usd').trim().toLowerCase(),
   GEMINI_API_KEY: (process.env.GEMINI_API_KEY ?? '').trim(),
+  GOOGLE_CLIENT_ID: (process.env.GOOGLE_CLIENT_ID ?? '').trim(),
+  GOOGLE_CLIENT_SECRET: (
+    process.env.GOOGLE_CLIENT_SECRET ??
+    process.env.GOOGLE_SECRET_ID ??
+    ''
+  ).trim(),
 };

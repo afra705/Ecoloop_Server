@@ -65,6 +65,9 @@ export const createCategory = async (
     imageUrl: uploadedImageUrl ?? input.imageUrl ?? '',
     pricePerKg: input.pricePerKg,
     status: input.status,
+    ...(input.examples && input.examples.length > 0
+      ? { examples: input.examples }
+      : {}),
     createdAt: now,
     updatedAt: now,
   };
@@ -175,6 +178,7 @@ export const updateCategory = async (
     ...(input.description !== undefined ? { description: input.description } : {}),
     ...(input.pricePerKg !== undefined ? { pricePerKg: input.pricePerKg } : {}),
     ...(input.status !== undefined ? { status: input.status } : {}),
+    ...(input.examples !== undefined ? { examples: input.examples } : {}),
     imageUrl: nextImageUrl,
     updatedAt: new Date(),
   };

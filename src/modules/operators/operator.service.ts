@@ -2,6 +2,7 @@ import { fromNodeHeaders } from 'better-auth/node';
 import { IncomingHttpHeaders } from 'node:http';
 import { Filter, ObjectId } from 'mongodb';
 import { getAuth } from '../../config/auth.js';
+import { getDB } from '../../config/db.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { toApiError } from '../../utils/authError.js';
 import {
@@ -273,9 +274,11 @@ export const getOperatorById = async (
 
 export const createOperator = async (
   input: CreateOperatorInput,
-  headers: IncomingHttpHeaders
+  _headers: IncomingHttpHeaders
 ): Promise<OperatorDTO> => {
   try {
+    // Express requireAuth + requireRole('admin') has already verified the Admin JWT.
+    // Omit session headers so both cookie-backed and pure Bearer-JWT requests work.
     const result = await getAuth().api.createUser({
       body: {
         name: input.name,
@@ -284,7 +287,6 @@ export const createOperator = async (
         role: 'operator',
         data: { phone: input.phone },
       },
-      headers: fromNodeHeaders(headers),
     });
 
     const user = result.user as {
@@ -378,19 +380,55 @@ export const updateOperatorStatus = async (
     typeof existing._id === 'string' ? existing._id : existing._id.toHexString();
 
   try {
-    if (status === 'inactive') {
-      await getAuth().api.banUser({
-        body: {
-          userId: operatorId,
-          banReason: 'Deactivated by administrator',
-        },
-        headers: fromNodeHeaders(headers),
-      });
+    if (headers.cookie) {
+      if (status === 'inactive') {
+        await getAuth().api.banUser({
+          body: {
+            userId: operatorId,
+            banReason: 'Deactivated by administrator',
+          },
+          headers: fromNodeHeaders(headers),
+        });
+      } else {
+        await getAuth().api.unbanUser({
+          body: { userId: operatorId },
+          headers: fromNodeHeaders(headers),
+        });
+      }
     } else {
-      await getAuth().api.unbanUser({
-        body: { userId: operatorId },
-        headers: fromNodeHeaders(headers),
-      });
+      const now = new Date();
+      if (status === 'inactive') {
+        await usersCollection.updateOne(
+          { _id: existing._id },
+          {
+            $set: {
+              banned: true,
+              banReason: 'Deactivated by administrator',
+              banExpires: null,
+              updatedAt: now,
+            },
+          }
+        );
+        await getDB()
+          .collection('session')
+          .deleteMany({
+            userId: ObjectId.isValid(operatorId)
+              ? { $in: [operatorId, new ObjectId(operatorId)] }
+              : operatorId,
+          });
+      } else {
+        await usersCollection.updateOne(
+          { _id: existing._id },
+          {
+            $set: {
+              banned: false,
+              banReason: null,
+              banExpires: null,
+              updatedAt: now,
+            },
+          }
+        );
+      }
     }
   } catch (error) {
     throw toApiError(error, 'Unable to update operator account status.');
@@ -428,10 +466,22 @@ export const deleteOperator = async (
   }
 
   try {
-    await getAuth().api.removeUser({
-      body: { userId: operatorId },
-      headers: fromNodeHeaders(headers),
-    });
+    if (headers.cookie) {
+      await getAuth().api.removeUser({
+        body: { userId: operatorId },
+        headers: fromNodeHeaders(headers),
+      });
+    } else {
+      const db = getDB();
+      const userRefFilter = ObjectId.isValid(operatorId)
+        ? { $in: [operatorId, new ObjectId(operatorId)] }
+        : operatorId;
+      await Promise.all([
+        db.collection('session').deleteMany({ userId: userRefFilter }),
+        db.collection('account').deleteMany({ userId: userRefFilter }),
+        usersCollection.deleteOne({ _id: existing._id }),
+      ]);
+    }
   } catch (error) {
     throw toApiError(error, 'Unable to delete operator account.');
   }

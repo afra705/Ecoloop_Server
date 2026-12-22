@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { uploadCategoryImage } from '../../middlewares/upload.middleware.js';
 import {
   approveAdminPickupRequestHandler,
+  cancelCustomerPickupRequestHandler,
   confirmOperatorFinalFeeHandler,
   createPickupRequestHandler,
   deleteAdminPickupRequestHandler,
@@ -26,6 +27,10 @@ export const pickupRequestCustomerRoutes = Router();
 pickupRequestCustomerRoutes.post('/', createPickupRequestHandler);
 pickupRequestCustomerRoutes.get('/my', listCustomerPickupRequestsHandler);
 pickupRequestCustomerRoutes.get('/:id', getCustomerPickupRequestByIdHandler);
+pickupRequestCustomerRoutes.patch(
+  '/:id/cancel',
+  cancelCustomerPickupRequestHandler
+);
 
 /**
  * Admin pickup request routes.

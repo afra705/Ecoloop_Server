@@ -31,10 +31,16 @@ router.use('/auth', authRoutes);
 router.use('/admin', adminRoutes);
 router.use('/areas', areaPublicRoutes);
 router.use('/categories', categoryPublicRoutes);
-router.use('/recycling-centers', requireAuth, recyclingCenterActiveRoutes);
+router.use(
+  '/recycling-centers',
+  requireAuth,
+  requireRole('operator', 'admin'),
+  recyclingCenterActiveRoutes
+);
 router.post(
   '/uploads/image',
   requireAuth,
+  requireRole('customer', 'operator', 'admin'),
   uploadCategoryImage,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -63,6 +69,7 @@ router.use(
 router.use(
   '/notifications',
   requireAuth,
+  requireRole('customer', 'operator', 'admin'),
   notificationRoutes
 );
 router.use(

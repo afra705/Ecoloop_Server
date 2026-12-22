@@ -1,7 +1,7 @@
 import { betterAuth } from 'better-auth';
 import { APIError } from 'better-auth/api';
 import { mongodbAdapter } from 'better-auth/adapters/mongodb';
-import { admin } from 'better-auth/plugins';
+import { admin, jwt } from 'better-auth/plugins';
 import { getDB, getMongoClient } from './db.js';
 import { env } from './env.js';
 import { ac, roles } from './permissions.js';
@@ -22,6 +22,14 @@ export const getTrustedOrigins = (): string[] => {
   );
 };
 
+const getPrimaryClientOrigin = (): string => {
+  const firstOrigin = env.CLIENT_URL.split(',')
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .find(Boolean);
+
+  return firstOrigin || env.BETTER_AUTH_URL;
+};
+
 const createAuthInstance = () => {
   const db = getDB();
   const client = getMongoClient();
@@ -39,7 +47,19 @@ const createAuthInstance = () => {
       enabled: true,
       minPasswordLength: 8,
     },
-    
+    ...(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
+      ? {
+          socialProviders: {
+            google: {
+              clientId: env.GOOGLE_CLIENT_ID,
+              clientSecret: env.GOOGLE_CLIENT_SECRET,
+              // Route the OAuth callback through the active frontend origin's
+              // `/api/auth/*` rewrite so state and session cookies stay first-party.
+              redirectURI: `${getPrimaryClientOrigin()}/api/auth/callback/google`,
+            },
+          },
+        }
+      : {}),
     session: {
       // 7 days session lifetime, refreshed daily on active requests
       expiresIn: 60 * 60 * 24 * 7,
@@ -49,7 +69,7 @@ const createAuthInstance = () => {
       additionalFields: {
         phone: {
           type: 'string',
-          required: true,
+          required: false,
           input: true,
         },
       },
@@ -57,7 +77,7 @@ const createAuthInstance = () => {
     databaseHooks: {
       user: {
         create: {
-          before: async (user) => {
+          before: async (user, context) => {
             const trimmedName =
               typeof user.name === 'string' ? user.name.trim() : '';
             if (trimmedName.length < 2 || trimmedName.length > 80) {
@@ -66,18 +86,22 @@ const createAuthInstance = () => {
               });
             }
 
+            const isEmailSignUp = context?.path === '/sign-up/email';
             const rawPhone = (user as { phone?: unknown }).phone;
             const trimmedPhone =
               typeof rawPhone === 'string' ? rawPhone.trim() : '';
-            const digitCount = trimmedPhone.replace(/\D/g, '').length;
-            if (
-              !/^[0-9+\-\s()]{6,20}$/.test(trimmedPhone) ||
-              digitCount < 7 ||
-              digitCount > 15
-            ) {
-              throw new APIError('BAD_REQUEST', {
-                message: 'Please enter a valid phone number (7–15 digits).',
-              });
+
+            if (isEmailSignUp || trimmedPhone.length > 0) {
+              const digitCount = trimmedPhone.replace(/\D/g, '').length;
+              if (
+                !/^[0-9+\-\s()]{6,20}$/.test(trimmedPhone) ||
+                digitCount < 7 ||
+                digitCount > 15
+              ) {
+                throw new APIError('BAD_REQUEST', {
+                  message: 'Please enter a valid phone number (7–15 digits).',
+                });
+              }
             }
 
             return {
@@ -99,6 +123,33 @@ const createAuthInstance = () => {
         // The admin plugin keeps `role` server-owned (input: false).
         defaultRole: 'customer',
         adminRoles: ['admin'],
+      }),
+      jwt({
+        jwt: {
+          issuer: env.BETTER_AUTH_URL,
+          audience: env.BETTER_AUTH_URL,
+          expirationTime: '15m',
+          definePayload: ({ user }) => {
+            const userRecord = user as {
+              id: string;
+              email: string;
+              name: string;
+              role?: unknown;
+            };
+            const normalizedRole = USER_ROLES.includes(
+              userRecord.role as UserRole
+            )
+              ? (userRecord.role as UserRole)
+              : 'customer';
+
+            return {
+              sub: userRecord.id,
+              email: userRecord.email,
+              name: userRecord.name,
+              role: normalizedRole,
+            };
+          },
+        },
       }),
     ],
     advanced: {

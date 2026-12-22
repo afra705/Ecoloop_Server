@@ -13,6 +13,7 @@ export interface CreateCategoryInput {
   pricePerKg: number;
   status: CategoryStatus;
   imageUrl?: string;
+  examples?: string[];
 }
 
 export interface UpdateCategoryInput {
@@ -21,6 +22,7 @@ export interface UpdateCategoryInput {
   pricePerKg?: number;
   status?: CategoryStatus;
   imageUrl?: string;
+  examples?: string[];
 }
 
 const parseStatus = (value: unknown, fallback?: CategoryStatus): CategoryStatus => {
@@ -63,6 +65,69 @@ const parseOptionalImageUrl = (value: unknown): string | undefined => {
   }
 };
 
+const parseExamplesList = (value: unknown): string[] => {
+  let rawItems: unknown[];
+
+  if (Array.isArray(value)) {
+    rawItems = value;
+  } else if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return [];
+    }
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (!Array.isArray(parsed)) {
+          throw new ApiError(400, 'Accepted waste examples must be a list.');
+        }
+        rawItems = parsed;
+      } catch (err) {
+        if (err instanceof ApiError) throw err;
+        throw new ApiError(400, 'Invalid accepted waste examples format.');
+      }
+    } else {
+      rawItems = trimmed.split(',');
+    }
+  } else {
+    throw new ApiError(
+      400,
+      'Accepted waste examples must be a comma-separated string or array.'
+    );
+  }
+
+  const normalized: string[] = [];
+  const seen = new Set<string>();
+
+  for (const entry of rawItems) {
+    if (typeof entry !== 'string') {
+      throw new ApiError(400, 'Each accepted waste example must be text.');
+    }
+    const item = entry.trim();
+    if (!item) continue;
+    if (item.length > 60) {
+      throw new ApiError(
+        400,
+        'Each accepted waste example must not exceed 60 characters.'
+      );
+    }
+    const key = item.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      normalized.push(item);
+    }
+  }
+
+  if (normalized.length > 20) {
+    throw new ApiError(
+      400,
+      'You can specify at most 20 accepted waste examples per category.'
+    );
+  }
+
+  return normalized;
+};
+
 export const validateCreateCategory = (
   body: Record<string, unknown>
 ): CreateCategoryInput => {
@@ -94,6 +159,8 @@ export const validateCreateCategory = (
   const pricePerKg = parsePricePerKg(body.pricePerKg);
   const status = parseStatus(body.status, 'active');
   const imageUrl = parseOptionalImageUrl(body.imageUrl);
+  const examples =
+    body.examples !== undefined ? parseExamplesList(body.examples) : undefined;
 
   return {
     name,
@@ -101,6 +168,7 @@ export const validateCreateCategory = (
     pricePerKg,
     status,
     ...(imageUrl ? { imageUrl } : {}),
+    ...(examples && examples.length > 0 ? { examples } : {}),
   };
 };
 
@@ -148,6 +216,10 @@ export const validateUpdateCategory = (
   const parsedImageUrl = parseOptionalImageUrl(body.imageUrl);
   if (parsedImageUrl) {
     updates.imageUrl = parsedImageUrl;
+  }
+
+  if (body.examples !== undefined) {
+    updates.examples = parseExamplesList(body.examples);
   }
 
   return updates;

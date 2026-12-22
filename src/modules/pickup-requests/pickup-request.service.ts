@@ -32,6 +32,7 @@ import {
 import {
   AdminRequestQueryInput,
   CreatePickupRequestInput,
+  CustomerRequestQueryInput,
   OperatorRequestQueryInput,
   RecordCollectionInput,
   SchedulePickupInput,
@@ -243,15 +244,57 @@ export const createPickupRequest = async (
 };
 
 export const listCustomerPickupRequests = async (
-  customerId: string
-): Promise<PickupRequestDTO[]> => {
+  customerId: string,
+  filters: CustomerRequestQueryInput
+): Promise<{
+  requests: PickupRequestDTO[];
+  pagination: {
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  };
+}> => {
   const requestsCol = getPickupRequestsCollection();
+  const andConditions: Filter<PickupRequestDocument>[] = [{ customerId }];
+
+  if (filters.status) {
+    andConditions.push({ status: filters.status });
+  }
+
+  if (filters.search) {
+    const pattern = escapeRegexUtil(filters.search);
+    const searchOr: Filter<PickupRequestDocument>[] = [
+      { requestNumber: { $regex: pattern, $options: 'i' } },
+    ];
+    if (ObjectId.isValid(filters.search)) {
+      searchOr.push({ _id: new ObjectId(filters.search) });
+    }
+    andConditions.push({ $or: searchOr });
+  }
+
+  const query: Filter<PickupRequestDocument> =
+    andConditions.length === 1 ? andConditions[0] : { $and: andConditions };
+
+  const total = await requestsCol.countDocuments(query);
+  const { pagination, skip, limit } = buildPaginationMeta(
+    total,
+    filters.page,
+    filters.limit
+  );
+
+  const sortDirection = filters.sortOrder === 'asc' ? 1 : -1;
   const docs = await requestsCol
-    .find({ customerId })
-    .sort({ createdAt: -1 })
+    .find(query)
+    .sort({ [filters.sortBy]: sortDirection, _id: sortDirection })
+    .skip(skip)
+    .limit(limit)
     .toArray();
 
-  return docs.map((doc) => toPickupRequestDTO(doc));
+  return {
+    requests: docs.map((doc) => toPickupRequestDTO(doc)),
+    pagination,
+  };
 };
 
 export const getCustomerPickupRequestById = async (
@@ -276,6 +319,133 @@ export const getCustomerPickupRequestById = async (
       : undefined;
 
   return toPickupRequestDTO(doc, recyclingRecords);
+};
+
+const CUSTOMER_CANCELLABLE_STATUSES: PickupRequestStatus[] = [
+  'REQUESTED',
+  'APPROVED',
+  'SCHEDULED',
+];
+
+export const cancelCustomerPickupRequest = async (
+  customerUser: AuthUser,
+  requestId: string,
+  reason?: string
+): Promise<PickupRequestDTO> => {
+  const objectId = parseObjectId(requestId, 'pickup request ID');
+  const requestsCol = getPickupRequestsCollection();
+
+  const existing = await requestsCol.findOne({ _id: objectId });
+  if (!existing) {
+    throw new ApiError(404, 'Pickup request not found.');
+  }
+
+  if (existing.customerId !== customerUser.id) {
+    throw new ApiError(
+      403,
+      'You do not have permission to cancel this pickup request.'
+    );
+  }
+
+  if (existing.status === 'CANCELLED') {
+    throw new ApiError(400, 'This collection request has already been cancelled.');
+  }
+
+  if (!CUSTOMER_CANCELLABLE_STATUSES.includes(existing.status)) {
+    throw new ApiError(
+      400,
+      `Requests can only be cancelled while status is REQUESTED, APPROVED, or SCHEDULED (current status: "${existing.status}").`
+    );
+  }
+
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const timelineEntry: PickupRequestTimelineEntry = {
+    action: 'CANCELLED',
+    actorId: customerUser.id,
+    actorName: customerUser.name,
+    actorRole: 'customer',
+    note: reason || 'Cancelled by customer before waste collection started.',
+    timestamp: nowIso,
+  };
+
+  const updated = await requestsCol.findOneAndUpdate(
+    {
+      _id: objectId,
+      customerId: customerUser.id,
+      status: { $in: CUSTOMER_CANCELLABLE_STATUSES },
+    },
+    {
+      $set: {
+        status: 'CANCELLED',
+        cancelledAt: nowIso,
+        ...(reason ? { cancellationReason: reason } : {}),
+        updatedAt: now,
+      },
+      $push: {
+        timeline: timelineEntry,
+      },
+    },
+    { returnDocument: 'after' }
+  );
+
+  if (!updated) {
+    throw new ApiError(
+      409,
+      'This collection request can no longer be cancelled.'
+    );
+  }
+
+  const notifications: CreateNotificationInput[] = [];
+  const reqIdStr = objectId.toHexString();
+  const assignedOperatorId =
+    existing.operatorId || existing.assignedOperator?.id;
+
+  if (assignedOperatorId) {
+    notifications.push({
+      userId: assignedOperatorId,
+      recipientRole: 'operator',
+      type: 'REQUEST_CANCELLED',
+      title: 'Assigned Pickup Cancelled',
+      message: `Customer ${customerUser.name} cancelled pickup request ${existing.requestNumber}.${reason ? ` Reason: ${reason}` : ''}`,
+      relatedRequestId: reqIdStr,
+      requestNumber: existing.requestNumber,
+      eventKey: `REQUEST_CANCELLED_OP:${reqIdStr}:${assignedOperatorId}`,
+    });
+  }
+
+  try {
+    const adminDocs = await getUsersCollection()
+      .find({ role: 'admin', banned: { $ne: true } })
+      .toArray();
+
+    for (const adminDoc of adminDocs) {
+      const adminId =
+        typeof adminDoc._id === 'string'
+          ? adminDoc._id
+          : adminDoc._id.toHexString();
+
+      notifications.push({
+        userId: adminId,
+        recipientRole: 'admin',
+        type: 'REQUEST_CANCELLED',
+        title: 'Pickup Request Cancelled',
+        message: `${customerUser.name} cancelled request ${existing.requestNumber}.${reason ? ` Reason: ${reason}` : ''}`,
+        relatedRequestId: reqIdStr,
+        requestNumber: existing.requestNumber,
+        eventKey: `REQUEST_CANCELLED_ADMIN:${reqIdStr}:${adminId}`,
+      });
+    }
+  } catch (error) {
+    console.error(
+      '[Notifications] Failed to load admins for REQUEST_CANCELLED:',
+      error
+    );
+  }
+
+  await notifyManySafely(notifications);
+
+  return toPickupRequestDTO(updated);
 };
 
 export const listAdminPickupRequests = async (

@@ -4,9 +4,12 @@ import { ApiResponse } from '../../utils/ApiResponse.js';
 import { uploadImageToImgBB } from '../../utils/imgbb.js';
 import * as pickupRequestService from './pickup-request.service.js';
 import {
+  CustomerRequestQueryInput,
   validateAdminRequestQuery,
   validateAssignOperatorBody,
+  validateCancelRequestBody,
   validateCreatePickupRequest,
+  validateCustomerRequestQuery,
   validateOperatorRequestQuery,
   validateRecordCollectionBody,
   validateRejectRequestBody,
@@ -46,8 +49,12 @@ export const listCustomerPickupRequestsHandler = async (
 ): Promise<void> => {
   try {
     const { user } = req as AuthenticatedRequest;
-    const requests = await pickupRequestService.listCustomerPickupRequests(
-      user.id
+    const query: CustomerRequestQueryInput = validateCustomerRequestQuery(
+      (req.query ?? {}) as Record<string, unknown>
+    );
+    const result = await pickupRequestService.listCustomerPickupRequests(
+      user.id,
+      query
     );
 
     res
@@ -55,7 +62,7 @@ export const listCustomerPickupRequestsHandler = async (
       .json(
         new ApiResponse(
           200,
-          { requests },
+          result,
           'Your pickup requests retrieved successfully.'
         )
       );
@@ -83,6 +90,36 @@ export const getCustomerPickupRequestByIdHandler = async (
           200,
           { request },
           'Pickup request details retrieved successfully.'
+        )
+      );
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const cancelCustomerPickupRequestHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const { user } = req as AuthenticatedRequest;
+    const reason = validateCancelRequestBody(
+      (req.body ?? {}) as Record<string, unknown>
+    );
+    const request = await pickupRequestService.cancelCustomerPickupRequest(
+      user,
+      String(req.params.id),
+      reason
+    );
+
+    res
+      .status(200)
+      .json(
+        new ApiResponse(
+          200,
+          { request },
+          'Pickup request cancelled successfully.'
         )
       );
   } catch (error) {
